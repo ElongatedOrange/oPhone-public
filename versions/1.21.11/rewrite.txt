@@ -1,0 +1,38 @@
+# Literal text replacements applied to every .java file of mod/src before this version's overlay is laid over it
+# (gradle/mod-common.gradle): "from => to", one per line, in order. Mojang's official names for 1.21.11.
+com.mojang.renderpearl.api.GpuFormat => com.mojang.blaze3d.textures.TextureFormat
+GpuFormat.RGBA8_UNORM => TextureFormat.RGBA8
+com.mojang.renderpearl.api.buffers. => com.mojang.blaze3d.buffers.
+com.mojang.renderpearl.api.commands. => com.mojang.blaze3d.systems.
+com.mojang.renderpearl.api.device. => com.mojang.blaze3d.systems.
+com.mojang.renderpearl.api.pipeline.RenderPipeline => com.mojang.blaze3d.pipeline.RenderPipeline
+com.mojang.renderpearl.api.textures. => com.mojang.blaze3d.textures.
+com.mojang.authlib.minecraft.SessionService; => com.mojang.authlib.minecraft.MinecraftSessionService;
+        SessionService sessions => MinecraftSessionService sessions
+net.minecraft.client.gui.GuiGraphicsExtractor => net.minecraft.client.gui.GuiGraphics
+GuiGraphicsExtractor graphics => GuiGraphics graphics
+graphics.text( => graphics.drawString(
+crosshair.extractRenderState(graphics, delta) => crosshair.render(graphics, delta)
+mc.gui.screen() => mc.screen
+Minecraft.getInstance().gui.screen() => Minecraft.getInstance().screen
+mc.gui.overlay() => mc.getOverlay()
+mc.gui.hud.isHidden() => mc.options.hideGui
+net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper => net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper
+KeyMappingHelper.registerKeyMapping( => KeyBindingHelper.registerKeyBinding(
+KeyMappingHelper.getBoundKeyOf( => KeyBindingHelper.getBoundKeyOf(
+LivingEntityRenderLayerRegistrationCallback => LivingEntityFeatureRendererRegistrationCallback
+level.getOverworldClockTime() => level.getDayTime()
+import net.minecraft.util.LightCoordsUtil; => import net.minecraft.client.renderer.LightTexture;
+LightCoordsUtil.FULL_BRIGHT => LightTexture.FULL_BRIGHT
+public void acceptRenderable(TextRenderable renderable) { => public void acceptGlyph(TextRenderable.Styled renderable) { accept(renderable); } @Override public void acceptEffect(TextRenderable renderable) { accept(renderable); } private void accept(TextRenderable renderable) {
+mc.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.hudFov => 70f
+ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener( => ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloader(
+mc.gameRenderer.mainCamera().isPanoramicMode() => mc.gameRenderer.isPanoramicMode()
+gameRenderer.mainCamera() => gameRenderer.getMainCamera()
+mc.gameRenderer.mainRenderTarget() => mc.getMainRenderTarget()
+mc.gui.setScreen( => mc.setScreen(
+mc.gui.hud.toggle(); => mc.options.hideGui = !mc.options.hideGui;
+mc.getSoundManager().getChannelDebugString() => mc.getSoundManager().getDebugString()
+server.publishServer(MinecraftServer.MultiplayerScope.LAN, true, PORT) => server.publishServer(null, true, PORT)
+LevelSettings settings = new LevelSettings(WORLD, GameType.CREATIVE, LevelSettings.DifficultySettings.DEFAULT, => LevelSettings settings = new LevelSettings(WORLD, GameType.CREATIVE, false, net.minecraft.world.Difficulty.NORMAL, true, new net.minecraft.world.level.gamerules.GameRules(WorldDataConfiguration.DEFAULT.enabledFeatures()),
+                true, WorldDataConfiguration.DEFAULT); => WorldDataConfiguration.DEFAULT);

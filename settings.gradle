@@ -1,0 +1,19 @@
+pluginManagement {
+    repositories {
+        maven { url = 'https://maven.fabricmc.net/' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    plugins {
+        id 'net.fabricmc.fabric-loom' version "${loom_version}"
+        id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+    }
+}
+
+rootProject.name = 'ophone'
+include 'protocol', 'core', 'media', 'mod'
+
+['26.2', '1.21.11'].each { mc ->
+    include "mod-${mc}"
+    project(":mod-${mc}").projectDir = file("versions/${mc}")
+}

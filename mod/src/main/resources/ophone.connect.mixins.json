@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "package": "com.elongatedorange.ophone.mod.mixin.connect",
+  "compatibilityLevel": "JAVA_${java}",
+  "client": [
+    "ConnectScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

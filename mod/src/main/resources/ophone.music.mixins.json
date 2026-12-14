@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "package": "com.elongatedorange.ophone.mod.mixin.music",
+  "compatibilityLevel": "JAVA_${java}",
+  "client": [
+    "MusicManagerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

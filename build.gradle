@@ -1,0 +1,87 @@
+allprojects {
+    group = project.maven_group
+    version = project.mod_version
+}
+
+def releaseKeyFile = {
+    def named = System.getenv('OPHONE_RELEASE_KEY')
+    named ? file(named) : new File(System.getProperty('user.home'), '.ophone/release-key.pk8')
+}
+
+tasks.register('releaseKey') {
+    group = 'release'
+    description = 'Creates the release signing key (once) and prints its public half.'
+    doLast {
+        File keyFile = releaseKeyFile()
+        def factory = java.security.KeyFactory.getInstance('Ed25519')
+        java.security.PublicKey pub
+        if (keyFile.exists()) {
+            def priv = factory.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(keyFile.text.trim().decodeBase64()))
+            pub = factory.generatePublic(new java.security.spec.X509EncodedKeySpec(
+                    new File(keyFile.parentFile, keyFile.name + '.pub').text.trim().decodeBase64()))
+            assert priv != null
+        } else {
+            def pair = java.security.KeyPairGenerator.getInstance('Ed25519').generateKeyPair()
+            def dir = keyFile.parentFile.toPath()
+            java.nio.file.Files.createDirectories(dir)
+            def path = keyFile.toPath()
+            try {
+                java.nio.file.Files.setPosixFilePermissions(dir,
+                        java.nio.file.attribute.PosixFilePermissions.fromString('rwx------'))
+                java.nio.file.Files.createFile(path, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                        java.nio.file.attribute.PosixFilePermissions.fromString('rw-------')))
+            } catch (UnsupportedOperationException ignored) {
+                java.nio.file.Files.createFile(path)
+                keyFile.setReadable(false, false); keyFile.setReadable(true, true)
+                keyFile.setWritable(false, false); keyFile.setWritable(true, true)
+            }
+            java.nio.file.Files.writeString(path, pair.private.encoded.encodeBase64().toString())
+            new File(keyFile.parentFile, keyFile.name + '.pub').text = pair.public.encoded.encodeBase64().toString()
+            pub = pair.public
+            println "Created ${keyFile}. Back it up; never commit or share it."
+        }
+        println "update_public_key=${pub.encoded.encodeBase64()}"
+    }
+}
+
+def modProjects = subprojects.findAll { it.name == 'mod' || it.name.startsWith('mod-') }
+tasks.register('release') {
+    group = 'release'
+    description = 'Builds every mod jar and the signed release list into build/release.'
+    dependsOn modProjects.collect { "${it.path}:assemble" }
+    doLast {
+        File keyFile = releaseKeyFile()
+        if (!keyFile.exists()) throw new GradleException("No release key at ${keyFile}: run `gradlew releaseKey` first.")
+        def priv = java.security.KeyFactory.getInstance('Ed25519')
+                .generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(keyFile.text.trim().decodeBase64()))
+        File out = layout.buildDirectory.dir('release').get().asFile
+        project.delete(out)
+        out.mkdirs()
+        def files = [:]
+        modProjects.each { p ->
+            String mc = p.property('minecraft_version')
+            File jar = new File(p.layout.buildDirectory.get().asFile, "libs/ophone-${p.property('mod_version')}+${mc}.jar")
+            if (!jar.exists()) throw new GradleException("missing ${jar}")
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            jar.eachByte(1 << 16) { bytes, n -> digest.update(bytes, 0, n) }
+            new File(out, jar.name).bytes = jar.bytes
+            files[mc] = [file: jar.name, sha256: digest.digest().encodeHex().toString(), size: jar.length()]
+        }
+        File list = new File(out, 'latest.json')
+        list.setText(groovy.json.JsonOutput.toJson([version: project.mod_version, files: files]), 'UTF-8')
+        def signer = java.security.Signature.getInstance('Ed25519')
+        signer.initSign(priv)
+        signer.update(list.bytes)
+        new File(out, 'latest.json.sig').text = signer.sign().encodeBase64().toString()
+        def pubText = (project.findProperty('update_public_key') ?: '') as String
+        if (pubText.isEmpty()) throw new GradleException('update_public_key in gradle.properties is empty: these jars cannot update.')
+        def verifier = java.security.Signature.getInstance('Ed25519')
+        verifier.initVerify(java.security.KeyFactory.getInstance('Ed25519')
+                .generatePublic(new java.security.spec.X509EncodedKeySpec(pubText.decodeBase64())))
+        verifier.update(list.bytes)
+        if (!verifier.verify(new File(out, 'latest.json.sig').text.decodeBase64())) {
+            throw new GradleException('update_public_key in gradle.properties is not the public half of the release key.')
+        }
+        println "Release ${project.mod_version} written to ${out}"
+    }
+}

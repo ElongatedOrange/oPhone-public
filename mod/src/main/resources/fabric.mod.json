@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "ophone",
+  "version": "${version}",
+  "name": "oPhone",
+  "description": "A phone in your pocket.",
+  "license": "All-Rights-Reserved",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.elongatedorange.ophone.mod.OPhoneClient"]
+  },
+  "mixins": [
+    "ophone.mixins.json",
+    "ophone.connect.mixins.json",
+    "ophone.music.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "${minecraft}",
+    "fabric-api": "*",
+    "java": ">=${java}"
+  }
+}

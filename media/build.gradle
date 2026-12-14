@@ -1,0 +1,68 @@
+plugins {
+    id 'java-library'
+}
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+def webrtcVersion = '1.0.2'
+def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def osArch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+def webrtcNatives = (osName.contains('windows') ? 'windows' : osName.contains('mac') ? 'macos' : 'linux') + '-' +
+        (osArch in ['aarch64', 'arm64'] ? 'aarch64' : 'x86_64')
+
+sourceSets {
+    dev {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    devImplementation.extendsFrom implementation
+    devRuntimeOnly.extendsFrom runtimeOnly
+}
+
+dependencies {
+    api project(':core')
+    implementation "dev.onvoid.webrtc:webrtc-java:${webrtcVersion}"
+
+    testRuntimeOnly "dev.onvoid.webrtc:webrtc-java:${webrtcVersion}:${webrtcNatives}"
+    devRuntimeOnly "dev.onvoid.webrtc:webrtc-java:${webrtcVersion}:${webrtcNatives}"
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
+tasks.register('echoCheck', JavaExec) {
+    group = 'verification'
+    description = 'Connects two engines through a real TURN relay and plays the microphone back for 10 s.'
+    classpath = sourceSets.dev.runtimeClasspath
+    mainClass = 'com.elongatedorange.ophone.media.EchoCheck'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
+tasks.register('relayProbe', JavaExec) {
+    group = 'verification'
+    description = 'Asks each relay URL for an allocation with the bundled native library; no media, no sound.'
+    classpath = sourceSets.dev.runtimeClasspath
+    mainClass = 'com.elongatedorange.ophone.media.RelayProbe'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
+tasks.withType(JavaCompile).configureEach { options.release = 21 }

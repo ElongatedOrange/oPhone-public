@@ -1,0 +1,212 @@
+def obfuscated = (project.findProperty('obfuscated') ?: 'false').toBoolean()
+def javaVersion = (project.findProperty('java_version') ?: '25') as int
+def overlaid = project.path != ':mod'
+
+if (overlaid) {
+    def base = rootProject.file('mod/src')
+    def removed = file('removed.txt').exists()
+            ? file('removed.txt').readLines()*.trim().findAll { it && !it.startsWith('#') } : []
+    def rewrites = file('rewrite.txt').exists()
+            ? file('rewrite.txt').readLines()*.trim().findAll { it && !it.startsWith('#') }.collect {
+                def parts = it.split(' => ', 2)
+                [parts[0], parts.length > 1 ? parts[1] : '']
+            } : []
+    def merge = tasks.register('mergeSources', Sync) {
+        inputs.property 'rewrites', rewrites.collect { it.join(' => ') }.join(' | ')
+        into layout.buildDirectory.dir('merged')
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        from(file('src'))
+        from(base) {
+            exclude removed
+            filesMatching('**/*.java') {
+                filter { String line -> rewrites.inject(line) { l, r -> l.replace(r[0], r[1]) } }
+            }
+        }
+    }
+    def merged = layout.buildDirectory.dir('merged').get().asFile
+    sourceSets {
+        main {
+            java.srcDirs = [new File(merged, 'main/java')]
+            resources.srcDirs = [new File(merged, 'main/resources')]
+        }
+        devcheck {
+            java.srcDirs = [new File(merged, 'devcheck/java')]
+            resources.srcDirs = [new File(merged, 'devcheck/resources')]
+        }
+    }
+    tasks.matching { it.name in ['compileJava', 'processResources', 'compileDevcheckJava', 'processDevcheckResources',
+                                 'sourcesJar'] }.configureEach { dependsOn merge }
+}
+
+base {
+    archivesName = 'ophone'
+}
+
+tasks.withType(AbstractArchiveTask).configureEach { archiveVersion = "${project.mod_version}+${project.minecraft_version}" }
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = javaVersion
+    options.compilerArgs += ['-Xmaxerrs', '2000']
+}
+
+base {
+    archivesName = 'ophone'
+}
+
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' } }
+        filter { includeGroup 'maven.modrinth' }
+    }
+}
+
+def sodiumVersions = ['26.3': 'mc26.3-0.9.4-fabric', '26.2': 'mc26.2-0.9.4-fabric', '1.21.11': 'mc1.21.11-0.8.15-fabric']
+
+def webrtcVersion = '1.0.2'
+def webrtcPlatforms = ['windows-x86_64', 'linux-x86_64', 'linux-aarch64', 'macos-x86_64', 'macos-aarch64']
+
+configurations {
+    webrtcLicense { transitive = false }
+    webrtcPlatformLicenses { transitive = false }
+    productionRuntimeMods { transitive = false }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    if (obfuscated) {
+        mappings loom.officialMojangMappings()
+        modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+        modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    } else {
+        implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+        implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    }
+    if (project.hasProperty('withSodium')) {
+        def sodium = "maven.modrinth:sodium:${sodiumVersions[project.minecraft_version]}"
+        if (obfuscated) modLocalRuntime sodium else localRuntime sodium
+    }
+
+    implementation project(':protocol')
+    include project(':protocol')
+    implementation project(':core')
+    include project(':core')
+    implementation project(':media')
+    include project(':media')
+    include "dev.onvoid.webrtc:webrtc-java:${webrtcVersion}"
+    runtimeOnly "dev.onvoid.webrtc:webrtc-java:${webrtcVersion}:${hostWebrtcPlatform()}"
+
+    webrtcLicense "dev.onvoid.webrtc:webrtc-java:${webrtcVersion}"
+    webrtcPlatforms.each { platform ->
+        webrtcPlatformLicenses "dev.onvoid.webrtc:webrtc-java:${webrtcVersion}:${platform}"
+    }
+    productionRuntimeMods "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+static String hostWebrtcPlatform() {
+    def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+    def arch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+    (os.contains('windows') ? 'windows' : os.contains('mac') ? 'macos' : 'linux') + '-' +
+            (arch in ['aarch64', 'arm64'] ? 'aarch64' : 'x86_64')
+}
+
+tasks.named('jar') {
+    from({ configurations.webrtcLicense.collect { zipTree(it) } }) {
+        include 'META-INF/LICENSE', 'META-INF/NOTICE'
+        eachFile { it.path = 'META-INF/licenses/webrtc-java/' + it.name }
+        includeEmptyDirs = false
+    }
+    webrtcPlatforms.each { platform ->
+        from({
+            configurations.webrtcPlatformLicenses.findAll { it.name.endsWith("-${platform}.jar") }
+                    .collect { zipTree(it) }
+        }) {
+            include 'META-INF/licenses/**', 'META-INF/NOTICE'
+            eachFile {
+                def inside = it.path.startsWith('META-INF/licenses/')
+                        ? it.path.substring('META-INF/licenses/'.length()) : it.name
+                it.path = "META-INF/licenses/webrtc-natives/${platform}/${inside}"
+            }
+            includeEmptyDirs = false
+        }
+    }
+}
+
+def buildInfo = tasks.register('buildInfo') {
+    def outDir = layout.buildDirectory.dir('generated/buildInfo')
+    def nativeJars = configurations.webrtcPlatformLicenses
+    def info = [version   : project.mod_version, minecraft: project.minecraft_version,
+                updateUrl : (project.findProperty('update_url') ?: '') as String,
+                updateKey : (project.findProperty('update_public_key') ?: '') as String]
+    inputs.files nativeJars
+    inputs.properties info
+    inputs.property 'webrtcVersion', webrtcVersion
+    outputs.dir outDir
+    doLast {
+        def sha = { InputStream stream ->
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            stream.withCloseable { s -> s.eachByte(1 << 16) { bytes, n -> digest.update(bytes, 0, n) } }
+            digest.digest().encodeHex().toString()
+        }
+        def natives = [:]
+        webrtcPlatforms.each { platform ->
+            File jar = nativeJars.files.find { it.name == "webrtc-java-${webrtcVersion}-${platform}.jar" }
+            if (jar == null) throw new GradleException("no webrtc-java native jar for ${platform}")
+            def zip = new java.util.zip.ZipFile(jar)
+            try {
+                def entries = zip.entries().toList().findAll { !it.directory && !it.name.contains('/') }
+                if (entries.size() != 1) throw new GradleException("${jar.name}: expected one native file, found ${entries*.name}")
+                natives[platform] = [
+                        url        : "https://repo1.maven.org/maven2/dev/onvoid/webrtc/webrtc-java/${webrtcVersion}/${jar.name}".toString(),
+                        sha256     : sha(jar.newInputStream()), size: jar.length(),
+                        entry      : entries[0].name, entrySha256: sha(zip.getInputStream(entries[0]))]
+            } finally {
+                zip.close()
+            }
+        }
+        def file = new File(outDir.get().asFile, 'ophone-build.json')
+        file.parentFile.mkdirs()
+        file.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(
+                info + [webrtc: [version: webrtcVersion, natives: natives]])), 'UTF-8')
+    }
+}
+
+processResources {
+    from(buildInfo)
+    def props = ['version': project.mod_version, 'minecraft': project.minecraft_dependency,
+                 'java': javaVersion as String]
+    inputs.properties props
+    filesMatching(['fabric.mod.json', '*.mixins.json']) {
+        expand props
+    }
+}
+
+java {
+    withSourcesJar()
+}
+
+loom {
+    runs {
+        client {
+            source sourceSets.devcheck
+        }
+    }
+}
+
+sourceSets.devcheck.compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+sourceSets.devcheck.runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+
+def prodRunTask = Class.forName('net.fabricmc.loom.task.prod.ClientProductionRunTask', true,
+        project.extensions.getByName('loom').getClass().classLoader)
+tasks.register('prodClient', prodRunTask) {
+    group = 'verification'
+    description = 'Launches the client with the built mod jar and Fabric API, as a player would run it.'
+    runDir = layout.projectDirectory.dir('run/prod')
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('compileDevcheckJava')
+}

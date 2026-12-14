@@ -1,0 +1,26 @@
+{
+  "required": true,
+  "package": "com.elongatedorange.ophone.mod.mixin",
+  "compatibilityLevel": "JAVA_${java}",
+  "client": [
+    "AvatarRendererMixin",
+    "CameraMixin",
+    "FirstPersonHandsMixin",
+    "GameRendererAccessor",
+    "GameRendererMixin",
+    "HumanoidModelMixin",
+    "KeyMappingAccessor",
+    "KeyMappingMixin",
+    "KeyboardHandlerMixin",
+    "LevelRendererMixin",
+    "MinecraftAccessor",
+    "MinecraftMixin",
+    "MouseHandlerMixin",
+    "NativeImageAccessor",
+    "SectionOcclusionGraphMixin",
+    "ViewAreaMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

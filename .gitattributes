@@ -1,0 +1,4 @@
+gradlew text eol=lf
+*.bat text eol=crlf
+# copied to a Linux server as they are
+deploy/** text eol=lf

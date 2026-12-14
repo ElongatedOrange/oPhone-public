@@ -1,0 +1,13 @@
+# Literal text replacements applied to every .java file of mod/src before this version's overlay is laid over it
+# (gradle/mod-common.gradle): "from => to", one per line, in order. 26.3 moved blaze3d's GPU API to renderpearl.
+com.mojang.renderpearl.api.GpuFormat => com.mojang.blaze3d.GpuFormat
+com.mojang.renderpearl.api.buffers. => com.mojang.blaze3d.buffers.
+com.mojang.renderpearl.api.commands. => com.mojang.blaze3d.systems.
+com.mojang.renderpearl.api.device. => com.mojang.blaze3d.systems.
+com.mojang.renderpearl.api.pipeline.PrimitiveTopology => com.mojang.blaze3d.PrimitiveTopology
+com.mojang.renderpearl.api.pipeline.CompareOp => com.mojang.blaze3d.platform.CompareOp
+com.mojang.renderpearl.api.pipeline. => com.mojang.blaze3d.pipeline.
+com.mojang.renderpearl.api.textures. => com.mojang.blaze3d.textures.
+com.mojang.authlib.minecraft.SessionService; => com.mojang.authlib.minecraft.MinecraftSessionService;
+        SessionService sessions => MinecraftSessionService sessions
+server.publishServer(MinecraftServer.MultiplayerScope.LAN, true, PORT) => server.publishServer(MinecraftServer.MultiplayerScope.LAN, null, true, PORT)

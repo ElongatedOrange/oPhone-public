@@ -1,0 +1,9 @@
+plugins {
+    id 'net.fabricmc.fabric-loom'
+}
+
+sourceSets {
+    devcheck
+}
+
+apply from: rootProject.file('gradle/mod-common.gradle')
