@@ -16,6 +16,7 @@ import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.SkinInfo;
 import com.elongatedorange.ophone.core.ui.scene.Scene3D;
 import com.elongatedorange.ophone.mod.OPhoneClient;
+import com.elongatedorange.ophone.mod.compat.Compat;
 import com.elongatedorange.ophone.mod.maps.SurfaceMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -65,6 +66,8 @@ public final class McCanvas implements Canvas {
     private final int heightPx;
     private final List<Element> elements = new ArrayList<>();
     private final Deque<Clip> clips = new ArrayDeque<>();
+    private final Deque<float[]> layers = new ArrayDeque<>();
+    private float ls = 1f, lx, ly, la = 1f;
 
     McCanvas(float scale, int widthPx, int heightPx) {
         this.scale = scale;
@@ -75,6 +78,11 @@ public final class McCanvas implements Canvas {
     void reset() {
         elements.clear();
         clips.clear();
+        layers.clear();
+        ls = 1f;
+        lx = 0f;
+        ly = 0f;
+        la = 1f;
     }
 
     List<Element> elements() {
@@ -84,45 +92,48 @@ public final class McCanvas implements Canvas {
     @Override
     public void fillRect(float x, float y, float w, float h, int argb) {
         if (w <= 0 || h <= 0) return;
+        int faded = a(argb);
         add(Shape.rect(clip(),
-                px(x), px(y), px(x + w), px(y + h), argb, argb));
+                X(x), Y(y), X(x + w), Y(y + h), faded, faded));
     }
 
     @Override
     public void fillRoundRect(float x, float y, float w, float h, float radius, int argb) {
         if (w <= 0 || h <= 0) return;
         float r = Math.min(radius, Math.min(w, h) / 2);
-        if (r * scale < 0.5f) {
+        if (r * S() < 0.5f) {
             fillRect(x, y, w, h, argb);
             return;
         }
         add(Shape.roundRect(RenderPipelines.GUI, null, null, clip(),
-                px(x), px(y), px(x + w), px(y + h), r * scale, argb, false, false));
+                X(x), Y(y), X(x + w), Y(y + h), r * S(), a(argb), false, false));
     }
 
     @Override
     public void gradient(float x, float y, float w, float h, int topArgb, int bottomArgb) {
         if (w <= 0 || h <= 0) return;
         add(Shape.rect(clip(),
-                px(x), px(y), px(x + w), px(y + h), topArgb, bottomArgb));
+                X(x), Y(y), X(x + w), Y(y + h), a(topArgb), a(bottomArgb)));
     }
 
     @Override
-    public void text(String s, float x, float y, float size, FontWeight weight, int argb, Align align) {
+    public void text(String s, float x, float y, float size, FontWeight weight, int colour, Align align) {
         if (s.isEmpty() || size <= 0) return;
+        int argb = a(colour);
+        if ((argb >>> 24) == 0) return;
         Face face = face(size, weight);
         FormattedCharSequence seq = FormattedCharSequence.forward(s, Style.EMPTY.withFont(face.font));
         Font font = Minecraft.getInstance().font;
-        float k = size * scale / face.lineFontPx;
+        float k = size * S() / face.lineFontPx;
         float left = switch (align) {
             case LEFT -> x;
             case CENTER -> x - textWidth(s, size, weight) / 2;
             case RIGHT -> x - textWidth(s, size, weight);
         };
-        Matrix4f pose = new Matrix4f().translation(px(left), px(y), 0f).scale(k, k, 1f);
+        Matrix4f pose = new Matrix4f().translation(X(left), Y(y), 0f).scale(k, k, 1f);
         float thicken = thickenPx(size, weight);
         boolean opaque = (argb >>> 24) == 0xFF;
-        Matrix4f bold = new Matrix4f().translation(px(left) + thicken, px(y), 0f).scale(k, k, 1f);
+        Matrix4f bold = new Matrix4f().translation(X(left) + thicken, Y(y), 0f).scale(k, k, 1f);
         Clip clip = clip();
         font.prepareText(seq, 0f, 0f, argb, false, false, 0).visit(new Font.GlyphVisitor() {
             @Override
@@ -146,11 +157,16 @@ public final class McCanvas implements Canvas {
         if (w <= 0 || h <= 0) return;
         switch (ref) {
             case ImageRef.Builtin b -> builtin(b.name(), x, y, w, h, cornerRadius);
-            case ImageRef.Photo p -> texture(OPhoneClient.photoTextures().view(p.id(), px(w), px(h)), false,
+            case ImageRef.Photo p -> texture(OPhoneClient.photoTextures().view(p.id(), w * S(), h * S()), false,
                     x, y, w, h, cornerRadius);
             case ImageRef.Live l -> {
                 OPhoneClient.worldCapture().requestLive(l.feed());
                 texture(OPhoneClient.worldCapture().liveTexture(l.feed()), true, x, y, w, h, cornerRadius);
+            }
+            case ImageRef.Clip clip -> {
+                GpuTextureView playing = OPhoneClient.clipTextures().view(clip.id(), clip.frame());
+                texture(playing != null ? playing : OPhoneClient.photoTextures().view(clip.id(), w * S(), h * S()),
+                        false, x, y, w, h, cornerRadius);
             }
             case ImageRef.Received r -> {
                 PhotoTextures photos = OPhoneClient.photoTextures();
@@ -169,11 +185,37 @@ public final class McCanvas implements Canvas {
                 GpuTextureView view = OPhoneClient.callVideoTextures().view(v.peer());
                 if (view != null) texture(view, false, x, y, w, h, cornerRadius);
             }
+            case ImageRef.Vanilla v -> {
+                Identifier id = Identifier.tryParse(Compat.sceneTexturePath(v.path()));
+                if (id == null) {
+                    fillRoundRect(x, y, w, h, cornerRadius, PLACEHOLDER);
+                } else {
+                    GpuTextureView view = Minecraft.getInstance().getTextureManager().getTexture(id).getTextureView();
+                    if (v.turn() != 0f) {
+                        float cx = X(x + w / 2), cy = Y(y + h / 2), hw = w * S() / 2, hh = h * S() / 2;
+                        float cos = (float) Math.cos(v.turn()), sin = (float) Math.sin(v.turn());
+                        float[] corners = {-hw, -hh, -hw, hh, hw, hh, hw, -hh};
+                        float[] xy = new float[8];
+                        for (int i = 0; i < 8; i += 2) {
+                            xy[i] = cx + corners[i] * cos - corners[i + 1] * sin;
+                            xy[i + 1] = cy + corners[i] * sin + corners[i + 1] * cos;
+                        }
+                        int tint = a(v.tint());
+                        add(new Shape(RenderPipelines.GUI_TEXTURED, view, nearest(), clip(), xy,
+                                new float[] {v.u0(), v.v0(), v.u0(), v.v1(), v.u1(), v.v1(), v.u1(), v.v0()},
+                                new int[] {tint, tint, tint, tint}, false));
+                        return;
+                    }
+                    add(Shape.roundRect(RenderPipelines.GUI_TEXTURED, view, nearest(), clip(), X(x), Y(y),
+                            X(x + w), Y(y + h), Math.min(cornerRadius, Math.min(w, h) / 2) * S(), a(v.tint()),
+                            true, false, new CoverCrop.UvRect(v.u0(), v.v0(), v.u1(), v.v1())));
+                }
+            }
             case ImageRef.SurfaceMap m -> {
                 SurfaceMap.Picture map = OPhoneClient.surfaceMap().picture(m.blocksAcross(), w, h);
                 if (map != null) {
-                    add(Shape.roundRect(RenderPipelines.GUI_TEXTURED, map.view(), nearest(), clip(), px(x), px(y),
-                            px(x + w), px(y + h), Math.min(cornerRadius, Math.min(w, h) / 2) * scale, 0xFFFFFFFF,
+                    add(Shape.roundRect(RenderPipelines.GUI_TEXTURED, map.view(), nearest(), clip(), X(x), Y(y),
+                            X(x + w), Y(y + h), Math.min(cornerRadius, Math.min(w, h) / 2) * S(), a(0xFFFFFFFF),
                             true, false, map.crop()));
                 }
             }
@@ -186,10 +228,10 @@ public final class McCanvas implements Canvas {
             fillRoundRect(x, y, w, h, cornerRadius, PLACEHOLDER);
             return;
         }
-        float r = Math.min(cornerRadius, Math.min(w, h) / 2) * scale;
+        float r = Math.min(cornerRadius, Math.min(w, h) / 2) * S();
         CoverCrop.UvRect crop = CoverCrop.cover(w, h, view.getWidth(0), view.getHeight(0));
         add(Shape.roundRect(RenderPipelines.GUI_TEXTURED, view, linear(), clip(),
-                px(x), px(y), px(x + w), px(y + h), r, 0xFFFFFFFF, true, flipV, crop));
+                X(x), Y(y), X(x + w), Y(y + h), r, a(0xFFFFFFFF), true, flipV, crop));
     }
 
     private void builtin(String name, float x, float y, float w, float h, float cornerRadius) {
@@ -199,9 +241,9 @@ public final class McCanvas implements Canvas {
             return;
         }
         GpuTextureView view = Minecraft.getInstance().getTextureManager().getTexture(id).getTextureView();
-        float r = Math.min(cornerRadius, Math.min(w, h) / 2) * scale;
+        float r = Math.min(cornerRadius, Math.min(w, h) / 2) * S();
         add(Shape.roundRect(RenderPipelines.GUI_TEXTURED, view, linear(), clip(),
-                px(x), px(y), px(x + w), px(y + h), r, 0xFFFFFFFF, true, false));
+                X(x), Y(y), X(x + w), Y(y + h), r, a(0xFFFFFFFF), true, false));
     }
 
     @Override
@@ -212,13 +254,14 @@ public final class McCanvas implements Canvas {
         Set<FigureLayout.Overlay> overlays = shownOverlays();
         GpuTextureView view = mc.getTextureManager().getTexture(skin.body().texturePath()).getTextureView();
         Clip clip = clip();
+        int tint = a(0xFFFFFFFF);
         for (FigureLayout.Part p : FigureLayout.layout(pose, isSlim(skin), overlays,
                 x, y, height)) {
-            float x0 = px(p.x()), y0 = px(p.y()), x1 = px(p.x() + p.w()), y1 = px(p.y() + p.h());
+            float x0 = X(p.x()), y0 = Y(p.y()), x1 = X(p.x() + p.w()), y1 = Y(p.y() + p.h());
             float u0 = p.u0() / SKIN_SIZE, v0 = p.v0() / SKIN_SIZE, u1 = p.u1() / SKIN_SIZE, v1 = p.v1() / SKIN_SIZE;
             add(new Shape(RenderPipelines.GUI_TEXTURED, view, nearest(), clip,
                     new float[] {x0, y0, x0, y1, x1, y1, x1, y0}, new float[] {u0, v0, u0, v1, u1, v1, u1, v0},
-                    new int[] {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF}, false));
+                    new int[] {tint, tint, tint, tint}, false));
         }
     }
 
@@ -230,7 +273,7 @@ public final class McCanvas implements Canvas {
     @Override
     public void scene(float x, float y, float w, float h, Scene3D scene) {
         if (w <= 0 || h <= 0) return;
-        Clip box = new Clip(Math.round(px(x)), Math.round(px(y)), Math.round(px(x + w)), Math.round(px(y + h)));
+        Clip box = new Clip(Math.round(X(x)), Math.round(Y(y)), Math.round(X(x + w)), Math.round(Y(y + h)));
         add(new SceneElement(scene, clip(), box));
     }
 
@@ -257,8 +300,8 @@ public final class McCanvas implements Canvas {
 
     @Override
     public void pushClip(float x, float y, float w, float h) {
-        Clip box = new Clip((int) Math.floor(px(x)), (int) Math.floor(px(y)),
-                (int) Math.ceil(px(x + w)), (int) Math.ceil(px(y + h)));
+        Clip box = new Clip((int) Math.floor(X(x)), (int) Math.floor(Y(y)),
+                (int) Math.ceil(X(x + w)), (int) Math.ceil(Y(y + h)));
         Clip current = clips.peek();
         clips.push(current == null ? box.intersect(new Clip(0, 0, widthPx, heightPx)) : box.intersect(current));
     }
@@ -277,18 +320,50 @@ public final class McCanvas implements Canvas {
         if (c == null || !c.isEmpty()) elements.add(e);
     }
 
-    private float px(float units) {
-        return units * scale;
+    @Override
+    public void pushLayer(float dx, float dy, float layerScale, float alpha) {
+        layers.push(new float[] {ls, lx, ly, la});
+        lx += dx * ls;
+        ly += dy * ls;
+        ls *= layerScale;
+        la *= Math.clamp(alpha, 0f, 1f);
+    }
+
+    @Override
+    public void popLayer() {
+        float[] saved = layers.poll();
+        if (saved == null) return;
+        ls = saved[0];
+        lx = saved[1];
+        ly = saved[2];
+        la = saved[3];
+    }
+
+    private float X(float units) {
+        return (units * ls + lx) * scale;
+    }
+
+    private float Y(float units) {
+        return (units * ls + ly) * scale;
+    }
+
+    private float S() {
+        return scale * ls;
+    }
+
+    private int a(int argb) {
+        if (la >= 1f) return argb;
+        return (Math.round((argb >>> 24) * la) << 24) | (argb & 0x00FFFFFF);
     }
 
     private float thickenPx(float size, FontWeight weight) {
-        float emPx = size * scale / LINE_EM;
+        float emPx = size * S() / LINE_EM;
         float px = emPx * (weight == FontWeight.SEMIBOLD ? THICKEN_SEMIBOLD_EM : THICKEN_REGULAR_EM);
         return Math.clamp(px, THICKEN_MIN_PX, THICKEN_MAX_PX);
     }
 
     private Face face(float size, FontWeight weight) {
-        float emPx = size * scale / LINE_EM;
+        float emPx = size * S() / LINE_EM;
         boolean large = emPx > LARGE_EM_PX;
         FontDescription font = weight == FontWeight.SEMIBOLD
                 ? (large ? SEMIBOLD_LARGE : SEMIBOLD)

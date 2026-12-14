@@ -95,6 +95,12 @@ public final class Contacts {
         act(id -> new C2S.ContactDecline(id, u));
     }
 
+    public void cancel(String name) {
+        if (name != null && !name.isBlank()) {
+            act(id -> new C2S.ContactCancel(id, name));
+        }
+    }
+
     public void remove(UUID u) {
         cut(u);
         act(id -> new C2S.ContactRemove(id, u));

@@ -24,8 +24,6 @@ import com.elongatedorange.ophone.core.online.OnlineGate;
 import com.elongatedorange.ophone.core.online.PeerPhoneAnimator;
 import com.elongatedorange.ophone.core.os.App;
 import com.elongatedorange.ophone.core.os.DistinctFailures;
-import com.elongatedorange.ophone.core.os.Notification;
-import com.elongatedorange.ophone.core.os.NotificationCenter;
 import com.elongatedorange.ophone.core.os.PhoneOS;
 import com.elongatedorange.ophone.core.os.PhoneSession;
 import com.elongatedorange.ophone.core.phone.DamageWatch;
@@ -81,6 +79,7 @@ public class OPhoneClient implements ClientModInitializer {
     private static final com.elongatedorange.ophone.core.phone.CameraZoom cameraZoom = new com.elongatedorange.ophone.core.phone.CameraZoom();
     private static final WorldCapture worldCapture = new WorldCapture();
     private static PhotoTextures photoTextures;
+    private static com.elongatedorange.ophone.mod.render.ClipTextures clipTextures;
     private static final DistinctFailures appFailures = new DistinctFailures();
     private static Online online;
     private static McAccountInfo accountInfo;
@@ -113,6 +112,8 @@ public class OPhoneClient implements ClientModInitializer {
 
     public static PhotoTextures photoTextures() { return photoTextures; }
 
+    public static com.elongatedorange.ophone.mod.render.ClipTextures clipTextures() { return clipTextures; }
+
     public static CallVideoTextures callVideoTextures() { return callVideoTextures; }
 
     public static SurfaceMap surfaceMap() { return surfaceMap; }
@@ -122,6 +123,24 @@ public class OPhoneClient implements ClientModInitializer {
     public static McPhoneContext context() { return context; }
 
     public static PeerPhoneAnimator peerAnimator() { return presence.animator(); }
+
+    private static java.util.Optional<Path> clipFile(String id) {
+        if (!id.startsWith(MESSAGE_CLIP)) {
+            return context.clips().path(id);
+        }
+        int slash = id.indexOf('/');
+        if (slash < 0) {
+            return java.util.Optional.empty();
+        }
+        try {
+            java.util.UUID peer = java.util.UUID.fromString(id.substring(MESSAGE_CLIP.length(), slash));
+            return online.messages().flatMap(store -> store.videoPath(peer, id.substring(slash + 1)));
+        } catch (IllegalArgumentException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    private static final String MESSAGE_CLIP = "msg:";
 
     @Override
     public void onInitializeClient() {
@@ -133,7 +152,13 @@ public class OPhoneClient implements ClientModInitializer {
         context.setOnline(online);
         online.calls().setVideoSink(callVideoTextures);
         videoCapture.registerReloadListener();
-        photoTextures = new PhotoTextures(context.photos()::path,
+        online.setClips(context.clips());
+        clipTextures = new com.elongatedorange.ophone.mod.render.ClipTextures(OPhoneClient::clipFile);
+        context.clips().setDeleteListener(id -> Minecraft.getInstance().schedule(() -> {
+            clipTextures.release(id);
+            photoTextures.release(id);
+        }));
+        photoTextures = new PhotoTextures(id -> context.photos().path(id).or(() -> context.clips().poster(id)),
                 (peer, file) -> online.messages().flatMap(store -> store.photoPath(peer, file)));
         context.photos().setDeleteListener(id -> Minecraft.getInstance().schedule(() -> photoTextures.release(id)));
         Clock clock = Clock.systemDefaultZone();
@@ -143,6 +168,7 @@ public class OPhoneClient implements ClientModInitializer {
             context.openApp(MapsApp.ID);
         });
         CallApp calls = new CallApp(clock, context::openApp);
+        messages.setCaller((who, video) -> calls.call(online, who, video));
         List<App> apps = new ArrayList<>(List.of(messages, calls, new CameraApp(clock),
                 new PhotosApp(clock, messages::openThread), new SettingsApp(clock, callMedia::engine),
                 new ContactsApp(messages::openThread, who -> calls.call(online, List.of(who)),
@@ -150,11 +176,15 @@ public class OPhoneClient implements ClientModInitializer {
         apps.add(maps);
         apps.add(new ClockApp(clock));
         apps.add(new MusicApp());
+        apps.add(new com.elongatedorange.ophone.core.apps.NotesApp(
+                new com.elongatedorange.ophone.core.data.NoteStore(dataDir.resolve("notes")), clock));
+        apps.add(new com.elongatedorange.ophone.core.apps.CalculatorApp());
         boolean devLoadout = Boolean.getBoolean("ophone.dashFull") || System.getProperty("ophone.devDashCheck") != null;
         apps.addAll(devLoadout ? SoloGames.all(devDashLoadout()) : SoloGames.all());
         PhoneOS os = new PhoneOS(context, apps,
                 Set.of(MessagesApp.ID, CallApp.ID, CameraApp.ID, SettingsApp.ID), clock);
         context.setAppOpener(os::openApp);
+        com.elongatedorange.ophone.core.ui.Motion.enable(System::nanoTime);
         os.setFailureReporter(OPhoneClient::reportAppFailure);
         session = new PhoneSession(new PhoneController(), os);
         os.setCallPhase(() -> online.calls().phase());
@@ -190,6 +220,7 @@ public class OPhoneClient implements ClientModInitializer {
             screenTarget.close();
             worldCapture.close();
             photoTextures.close();
+            clipTextures.close();
             callVideoTextures.close();
             surfaceMap.close();
             callMedia.close();
@@ -207,9 +238,6 @@ public class OPhoneClient implements ClientModInitializer {
         }
         while (Keybinds.focus().consumeClick()) {
             session.toggleFocus();
-        }
-        while (Keybinds.testNotification().consumeClick()) {
-            postTestNotification();
         }
 
         session.levelSeen(mc.level);
@@ -317,13 +345,5 @@ public class OPhoneClient implements ClientModInitializer {
         } else {
             LOGGER.warn("oPhone keybind defaults clash with: {}", clashes);
         }
-    }
-
-    private static void postTestNotification() {
-        NotificationCenter center = context.notifications();
-        center.post(new Notification("test", "Test notification", "Posted from the oPhone test keybind.",
-                System.currentTimeMillis()));
-        LOGGER.info("oPhone test notification posted: banner showing = {}, notifications in the list = {}",
-                center.banner().isPresent(), center.all().size());
     }
 }

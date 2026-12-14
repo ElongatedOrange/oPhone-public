@@ -95,7 +95,7 @@ class OreMatchAppTest {
     }
 
     private static long tiles(List<String> calls) {
-        return calls.stream().filter(s -> s.startsWith("image(Builtin[name=games/orematch/")).count();
+        return calls.stream().filter(s -> s.startsWith("image(Vanilla[path=minecraft:textures/item/")).count();
     }
 
     private static boolean selectionDrawn(List<String> calls) {
@@ -246,9 +246,9 @@ class OreMatchAppTest {
         RecordingCanvas c = new RecordingCanvas();
         app.draw(c, 0.5f);
         List<String> calls = c.calls();
-        String full = "image(Builtin[name=games/orematch/iron], 14.0, 234.0, 44.0, 44.0, 8.0)";
+        String full = "fillRoundRect(14.0, 234.0, 44.0, 44.0, 8.0, " + OreMatchApp.TILE_BG + ")";
         assertFalse(calls.contains(full), "cleared ore still drawn at full size");
-        assertTrue(calls.stream().anyMatch(s -> s.startsWith("image(Builtin[name=games/orematch/iron], 25.0, 245.0, 22.0")),
+        assertTrue(calls.stream().anyMatch(s -> s.startsWith("fillRoundRect(25.0, 245.0, 22.0")),
                 "cleared ore should be drawn at half size");
     }
 

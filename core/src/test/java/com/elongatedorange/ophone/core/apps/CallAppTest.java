@@ -1009,13 +1009,37 @@ class CallAppTest {
         assertTrue(calls().cameraOn());
     }
 
-    @Test void inAVoiceCallTheCameraIsDisabledWithoutComplaint() {
+    @Test void inAVoiceCallTheCameraCanStillBeAskedFor() {
         loginWithFriends();
         activeWithBob();
-        assertEquals(Theme.TEXT_DIM, colourOf("Camera"));
         assertFalse(shows("Network busy: voice only"), drawnTexts().toString());
         tap(app.inCallScreen().cameraButton());
-        assertFalse(calls().cameraOn());
+        assertTrue(calls().cameraOn());
+        assertTrue(h.sent(C2S.CallMedia.class).getLast().cameraOn());
+    }
+
+    @Test void theCallScreenDeafensAndMutesTheOtherPersonForMe() {
+        loginWithFriends();
+        activeWithBob();
+        tap(app.inCallScreen().deafenButton());
+        assertTrue(calls().deafened());
+        assertTrue(engine.deafened);
+        tap(app.inCallScreen().deafenButton());
+        assertFalse(calls().deafened());
+
+        assertTrue(shows("Mute"), drawnTexts().toString());
+        assertFalse(shows("Unmute"));
+        RecordingCanvas c = new RecordingCanvas();
+        app.draw(c, 0f);
+        String pill = c.calls().stream().filter(call -> call.startsWith("fillRoundRect(")
+                && call.contains(", " + InCallScreen.QUIET_W + ", " + InCallScreen.QUIET_H + ", ")).findFirst()
+                .orElseThrow();
+        String[] parts = pill.substring("fillRoundRect(".length()).split(", ");
+        float x = Float.parseFloat(parts[0]), y = Float.parseFloat(parts[1]);
+        assertTrue(app.onTap(x + 10, y + 10));
+        assertTrue(calls().silenced(BOB));
+        assertEquals(java.util.Set.of(BOB), engine.silenced);
+        assertTrue(shows("Unmute"), drawnTexts().toString());
     }
 
     @Test void aVideoCallTheServerMadeVoiceOnlySaysSo() {
@@ -1026,9 +1050,6 @@ class CallAppTest {
         videoState(false, List.of(cam(ME, "Me", false), cam(BOB, "Bob", false)));
         engine.link(BOB).state(PeerLink.State.CONNECTED);
         assertTrue(shows("Network busy: voice only"), drawnTexts().toString());
-        assertEquals(Theme.TEXT_DIM, colourOf("Camera"));
-        tap(app.inCallScreen().cameraButton());
-        assertFalse(calls().cameraOn());
     }
 
     @Test void anIncomingVoiceCallAfterMyVideoCallDoesNotComplain() {

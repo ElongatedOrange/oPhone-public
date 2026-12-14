@@ -1077,11 +1077,66 @@ class CallsTest {
     }
 
     @Test
-    void theCameraCannotBeTurnedOnInAVoiceCall() {
+    void turningTheCameraOnInAVoiceCallAsksTheServerAndSendsOnceItAgrees() {
+        h.settings = h.settings.withVideoQuality(VideoQuality.HIGH);
         callBob(false);
+        relay("c1");
         calls.setCameraOn(true);
+        assertTrue(calls.cameraOn());
+        assertTrue(h.sent(C2S.CallMedia.class).getLast().cameraOn());
+        assertNull(engine.camera, "nothing is sent until the call allows video");
+        state("c1", true, List.of(me(), m(BOB, "Bob")), List.of());
+        assertTrue(calls.cameraOn());
+        assertEquals(VideoPreset.HIGH, engine.camera);
+    }
+
+    @Test
+    void deafeningSilencesEveryoneAndMutingOnePersonSilencesOnlyThem() {
+        callBob(false);
+        relay("c1");
+        state("c1", me(), m(BOB, "Bob"), m(CAT, "Cat"));
+        calls.setSilenced(CAT, true);
+        assertTrue(calls.silenced(CAT));
+        assertFalse(calls.silenced(BOB));
+        assertEquals(java.util.Set.of(CAT), engine.silenced);
+        assertFalse(engine.deafened);
+
+        calls.setDeafened(true);
+        assertTrue(engine.deafened);
+        assertFalse(calls.muted(), "deafening leaves my own microphone alone");
+        calls.setDeafened(false);
+        calls.setSilenced(CAT, false);
+        assertFalse(engine.deafened);
+        assertEquals(java.util.Set.of(), engine.silenced);
+    }
+
+    @Test
+    void theNextCallStartsWithNobodySilenced() {
+        callBob(false);
+        relay("c1");
+        state("c1", me(), m(BOB, "Bob"));
+        calls.setDeafened(true);
+        calls.setSilenced(BOB, true);
+        calls.hangUp();
+
+        assertFalse(calls.deafened());
+        assertFalse(calls.silenced(BOB));
+        calls.setDeafened(true);
+        assertFalse(calls.deafened(), "there is no call to deafen");
+    }
+
+    @Test
+    void aCameraRequestTheServerNeverGrantsSwitchesItselfOff() {
+        callBob(false);
+        relay("c1");
+        calls.setCameraOn(true);
+        state("c1", false, List.of(me(), m(BOB, "Bob")), List.of());
+        assertTrue(calls.cameraOn(), "still waiting for the answer");
+        for (int i = 0; i < Calls.CAMERA_ASK_TICKS + 1; i++) {
+            calls.tick();
+        }
         assertFalse(calls.cameraOn());
-        assertTrue(h.sent(C2S.CallMedia.class).stream().noneMatch(C2S.CallMedia::cameraOn));
+        assertFalse(h.sent(C2S.CallMedia.class).getLast().cameraOn());
     }
 
     @Test

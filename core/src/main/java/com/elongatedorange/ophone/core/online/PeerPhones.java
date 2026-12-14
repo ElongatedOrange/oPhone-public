@@ -55,7 +55,7 @@ public final class PeerPhones {
             return;
         }
         AppCategory category = peer.category() == null ? AppCategory.OTHER : peer.category();
-        peers.put(peer.uuid(), new S2C.Peer(peer.uuid(), peer.state(), category, peer.caseColor() & 0xFFFFFF,
+        peers.put(peer.uuid(), new S2C.Peer(peer.uuid(), peer.state(), category, com.elongatedorange.ophone.core.phone.CaseDesign.shared(peer.caseColor()),
                 peer.mainHand()));
     }
 }

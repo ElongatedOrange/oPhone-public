@@ -102,7 +102,16 @@ class BounceAppTest {
     }
 
     private static long count(List<String> calls, int argb) {
-        return calls.stream().filter(s -> s.endsWith(", " + argb + ")")).count();
+        ImageRef tex = argb == BounceApp.SLIME ? BounceApp.SLIME_TEX
+                : argb == BounceApp.HONEY ? BounceApp.HONEY_TEX
+                : argb == BounceApp.ICE ? BounceApp.ICE_TEX
+                : argb == BounceApp.MOVING ? BounceApp.MOVING_TEX : BounceApp.PAD_TEX;
+        String clip = "pushClip(";
+        long strips = 0;
+        for (int i = 1; i < calls.size(); i++) {
+            if (calls.get(i - 1).startsWith(clip) && calls.get(i).startsWith("image(" + tex + ", ")) strips++;
+        }
+        return strips;
     }
 
     @Test
@@ -310,7 +319,7 @@ class BounceAppTest {
         List<String> calls = draw(app);
         int lastBlock = -1, fig = -1;
         for (int i = 0; i < calls.size(); i++) {
-            if (calls.get(i).endsWith(", " + BounceApp.SLIME + ")")) lastBlock = i;
+            if (calls.get(i).startsWith("image(" + BounceApp.SLIME_TEX + ", ")) lastBlock = i;
             if (calls.get(i).startsWith("playerFigure(")) fig = i;
         }
         assertTrue(lastBlock >= 0 && fig > lastBlock);
@@ -352,7 +361,6 @@ class BounceAppTest {
             assertTrue(count(calls, colour) >= 1, "nothing drawn in " + Integer.toHexString(colour));
         }
         assertEquals(1, count(calls, BounceApp.HONEY));
-        assertTrue(calls.stream().noneMatch(s -> s.startsWith("image(")), "all of it is drawn shapes");
     }
 
     @Test

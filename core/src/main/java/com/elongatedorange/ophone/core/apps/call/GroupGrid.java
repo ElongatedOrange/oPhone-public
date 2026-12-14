@@ -61,7 +61,7 @@ final class GroupGrid {
         for (CallView.Participant p : v.others()) {
             if (i >= n - 1) break;
             Tile t = place(i++, n, w, h, p.uuid(), false, false);
-            drawMember(c, t, p, cameraSeen.contains(p.uuid()));
+            drawMember(c, t, p, cameraSeen.contains(p.uuid()), calls.silenced(p.uuid()));
         }
         for (UUID u : stillRinging(v)) {
             if (i >= n - 1) break;
@@ -90,7 +90,7 @@ final class GroupGrid {
         return t;
     }
 
-    private void drawMember(Canvas c, Tile t, CallView.Participant p, boolean seen) {
+    private void drawMember(Canvas c, Tile t, CallView.Participant p, boolean seen, boolean silenced) {
         background(c, t);
         figure(c, t);
         boolean video = p.cameraOn();
@@ -100,6 +100,7 @@ final class GroupGrid {
         }
         List<Mark> marks = new ArrayList<>();
         if (!p.cameraOn() && seen) marks.add(new Mark(InCallScreen.PAUSED, Theme.TEXT_DIM));
+        if (silenced) marks.add(new Mark(InCallScreen.SILENCED, Theme.DANGER));
         if (!p.micOn()) marks.add(new Mark(InCallScreen.MUTED, Theme.TEXT_DIM));
         if (!p.attached()) marks.add(new Mark(InCallScreen.RECONNECTING, CallUi.AMBER));
         label(c, t, CallUi.displayName(p.name()), Theme.TEXT, marks, video);

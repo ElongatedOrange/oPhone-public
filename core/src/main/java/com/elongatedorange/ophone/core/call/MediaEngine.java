@@ -21,6 +21,9 @@ public interface MediaEngine extends AutoCloseable {
 
     void setMicMuted(boolean muted);
 
+    default void setSilenced(boolean everyone, java.util.Set<UUID> peers) {
+    }
+
     void setCamera(VideoPreset presetOrNull);
 
     void pushFrame(ByteBuffer rgba, int width, int height);

@@ -29,7 +29,8 @@ public final class Codec {
             "Hello.token", "Send.text", "Send.photoBase64", "Presence.serverHash",
             "Contact.uuid", "Message.text", "Message.photoBase64", "CallIncoming.ringing",
             "Send.card", "Message.card", "Location.serverHash", "LiveStart.serverHash",
-            "LiveUpdate.serverHash", "LiveLocation.serverHash", "AuthFailed.until", "Closing.until");
+            "LiveUpdate.serverHash", "LiveLocation.serverHash", "AuthFailed.until", "Closing.until",
+            "Send.group", "Send.video", "Message.group", "Message.video");
 
     private static final Set<String> DEFAULT_FALSE = Set.of("Presence.mainHand", "Peer.mainHand");
 
@@ -50,7 +51,11 @@ public final class Codec {
             Map.entry("reason", Limits.REPORT_REASON_MAX),
             Map.entry("callId", Limits.CALL_ID_MAX),
             Map.entry("card", Limits.CARD_MAX),
-            Map.entry("data", Limits.SDP_MAX));
+            Map.entry("data", Limits.SDP_MAX),
+            Map.entry("chunk", Limits.BLOB_CHUNK_CHARS_MAX),
+            Map.entry("blobId", Limits.BLOB_ID_MAX),
+            Map.entry("video", Limits.BLOB_ID_MAX),
+            Map.entry("title", Limits.GROUP_TITLE_MAX));
 
     private static final int RELAY_URLS_MAX = 4;
     private static final int RELAY_FIELD_MAX = 256;
@@ -232,8 +237,25 @@ public final class Codec {
                 checkMax("username", m.username().length(), RELAY_FIELD_MAX);
                 checkMax("credential", m.credential().length(), RELAY_FIELD_MAX);
             }
-            case C2S.Send m -> checkCard(m.card());
+            case C2S.Send m -> {
+                checkCard(m.card());
+                if (m.video() != null) checkBlobId(m.video());
+            }
             case S2C.Message m -> checkCard(m.card());
+            case C2S.BlobPart m -> checkPart(m.blobId(), m.index(), m.total(), m.chunk());
+            case S2C.BlobPart m -> checkPart(m.blobId(), m.index(), m.total(), m.chunk());
+            case C2S.GroupCreate m -> {
+                checkTitle(m.title());
+                if (m.members().isEmpty() || m.members().size() > Limits.GROUP_MEMBERS_MAX - 1
+                        || new java.util.HashSet<>(m.members()).size() != m.members().size()) {
+                    throw new ProtocolException("a group has 2 to " + Limits.GROUP_MEMBERS_MAX + " distinct players");
+                }
+            }
+            case C2S.GroupRename m -> checkTitle(m.title());
+            case S2C.Groups m -> {
+                checkMax("list", m.list().size(), Limits.GROUPS_MAX);
+                for (S2C.Group g : m.list()) checkMax("members", g.members().size(), Limits.GROUP_MEMBERS_MAX);
+            }
             case Card.Location c -> checkPlace(c.x(), c.y(), c.z(), c.dimension(), c.serverHash(), c.label());
             case Card.LiveStart c -> {
                 if (c.minutes() != 15 && c.minutes() != 60) {
@@ -264,6 +286,33 @@ public final class Codec {
                 checkNotNegative("myBest", m.myBest());
             }
             default -> { }
+        }
+    }
+
+    private static void checkBlobId(String id) throws ProtocolException {
+        if (!CALL_ID.matcher(id).matches()) {
+            throw new ProtocolException("field blobId is malformed");
+        }
+    }
+
+    private static void checkPart(String blobId, int index, int total, String chunk) throws ProtocolException {
+        checkBlobId(blobId);
+        if (total < 1 || total > Limits.BLOB_PARTS_MAX || index < 0 || index >= total || chunk.isEmpty()) {
+            throw new ProtocolException("blob part out of range");
+        }
+    }
+
+    private static void checkTitle(String title) throws ProtocolException {
+        if (title.isBlank() || !title.equals(title.strip())) {
+            throw new ProtocolException("field title is blank or padded");
+        }
+        for (int i = 0; i < title.length(); i++) {
+            switch (Character.getType(title.charAt(i))) {
+                case Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR,
+                        Character.SURROGATE, Character.PRIVATE_USE ->
+                    throw new ProtocolException("field title has a character that cannot be shown");
+                default -> { }
+            }
         }
     }
 

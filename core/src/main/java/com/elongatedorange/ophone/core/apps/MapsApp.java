@@ -132,6 +132,11 @@ public final class MapsApp implements App {
         save.h = CONTROL_H;
     }
 
+    @Override
+    public int screenDepth() {
+        return screen == Screen.MAP ? 0 : screen == Screen.NAME ? 2 : 1;
+    }
+
     @Override public String id() { return ID; }
 
     @Override public String title() { return "Maps"; }

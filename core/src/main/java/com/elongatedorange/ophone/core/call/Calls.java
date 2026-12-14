@@ -69,6 +69,8 @@ public final class Calls {
     private final CallLinks links;
 
     private long ticks;
+    static final int CAMERA_ASK_TICKS = 60;
+    private long cameraAskedAt = -1;
     private Problem problem = Problem.NONE;
     private final Set<Integer> abandonedStarts = new HashSet<>();
     private int inviteId;
@@ -109,6 +111,8 @@ public final class Calls {
     private long resyncUntil = -1;
     private long deadline = -1;
     private boolean muted;
+    private boolean deafened;
+    private final java.util.Set<UUID> silenced = new java.util.HashSet<>();
     private boolean cameraOn;
     private ImageRef.Feed feed = ImageRef.Feed.SELFIE;
     private boolean presetApplied;
@@ -201,6 +205,41 @@ public final class Calls {
 
     public boolean muted() {
         return muted;
+    }
+
+    public boolean deafened() {
+        return deafened && inCall();
+    }
+
+    public boolean silenced(UUID who) {
+        return inCall() && silenced.contains(who);
+    }
+
+    public void setDeafened(boolean d) {
+        guard(() -> {
+            if (!inCall()) {
+                return;
+            }
+            deafened = d;
+            applySilence();
+        });
+    }
+
+    public void setSilenced(UUID who, boolean quiet) {
+        guard(() -> {
+            if (!inCall() || who == null) {
+                return;
+            }
+            if (quiet ? silenced.add(who) : silenced.remove(who)) {
+                applySilence();
+            }
+        });
+    }
+
+    private void applySilence() {
+        if (engaged) {
+            engine.setSilenced(deafened, java.util.Set.copyOf(silenced));
+        }
     }
 
     public Optional<UUID> caller() {
@@ -455,10 +494,11 @@ public final class Calls {
 
     public void setCameraOn(boolean on) {
         guard(() -> {
-            if (on && (!videoAllowed || !inCall())) {
+            if (on && !inCall()) {
                 return;
             }
             cameraOn = on;
+            cameraAskedAt = on && !videoAllowed ? ticks : -1;
             applyCamera();
         });
     }
@@ -495,6 +535,11 @@ public final class Calls {
     public void tick() {
         ticks++;
         guard(() -> {
+            if (cameraOn && !videoAllowed && !cameraAsked() && inCall()) {
+                cameraOn = false;
+                cameraAskedAt = -1;
+                applyCamera();
+            }
             if (phase == Phase.ENDED && ticks >= endedUntil) {
                 clear();
                 return;
@@ -730,7 +775,9 @@ public final class Calls {
         haveState = true;
         resyncUntil = -1;
         videoAllowed = s.videoAllowed();
-        if (!videoAllowed) {
+        if (videoAllowed) {
+            cameraAskedAt = -1;
+        } else if (!cameraAsked()) {
             cameraOn = false;
         }
         members = s.members() == null ? List.of() : List.copyOf(s.members());
@@ -801,10 +848,11 @@ public final class Calls {
             return;
         }
         boolean first = !engaged;
-        if (links.reconcile(engine, relay, me, members, videoAllowed) > 0 && first) {
+        if (links.reconcile(engine, relay, me, members, true) > 0 && first) {
             engaged = true;
             deadline = -1;
             engine.setMicMuted(muted);
+            applySilence();
             applyCamera();
         }
     }
@@ -833,12 +881,16 @@ public final class Calls {
         syncMedia();
     }
 
+    private boolean cameraAsked() {
+        return cameraAskedAt >= 0 && ticks - cameraAskedAt < CAMERA_ASK_TICKS;
+    }
+
     private void syncMedia() {
         if (!joined || callId == null || !inCall()) {
             return;
         }
         boolean mic = !muted;
-        boolean camera = cameraPreset() != null;
+        boolean camera = cameraOn && !phoneAway;
         if ((mic != sentMic || camera != sentCamera) && client.send(new C2S.CallMedia(callId, mic, camera))) {
             sentMic = mic;
             sentCamera = camera;
@@ -925,6 +977,8 @@ public final class Calls {
         videoAllowed = video;
         cameraOn = video && !isIncoming;
         muted = false;
+        deafened = false;
+        silenced.clear();
         feed = ImageRef.Feed.SELFIE;
         beganAt = nowMillis.getAsLong();
     }
@@ -957,6 +1011,8 @@ public final class Calls {
         resyncUntil = -1;
         deadline = -1;
         muted = false;
+        deafened = false;
+        silenced.clear();
         cameraOn = false;
         presetApplied = false;
         appliedPreset = null;

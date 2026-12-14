@@ -55,6 +55,17 @@ public final class CallApp implements App {
         this.inCall = new InCallScreen(clock, host);
     }
 
+    @Override
+    public int screenDepth() {
+        return switch (currentView()) {
+            case RECENTS -> 0;
+            case REPORT -> 1;
+            case RING -> 2;
+            case IN_CALL -> 3;
+            case PICK -> 4;
+        };
+    }
+
     @Override public String id() { return ID; }
 
     @Override public String title() { return "oCall"; }

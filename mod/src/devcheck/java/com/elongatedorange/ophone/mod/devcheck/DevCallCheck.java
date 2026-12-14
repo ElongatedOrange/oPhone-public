@@ -226,6 +226,15 @@ final class DevCallCheck {
         steps.add(() -> dump("call-active.png"));
         steps.add(() -> os.tap(40, 672));
         steps.add(() -> dump("call-active-muted.png"));
+        steps.add(() -> {
+            os.tap(93, 672);
+            os.tap(90, 240);
+            log("deafened {}, Bob silenced {}", online.calls().deafened(), online.calls().silenced(BOB));
+        });
+        steps.add(() -> dump("call-active-deafened.png"));
+        steps.add(() -> server.receive(state("c3", List.of(member(ME, "Me", true, true),
+                member(BOB, "Bob", true, true)), List.of())));
+        steps.add(() -> dump("call-active-one.png"));
         steps.add(() -> os.tap(250, 672));
         steps.add(() -> dump("call-add.png"));
         steps.add(() -> {

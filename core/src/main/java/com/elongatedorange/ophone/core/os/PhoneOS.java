@@ -9,11 +9,8 @@ import com.elongatedorange.ophone.core.input.KeyCapture;
 import com.elongatedorange.ophone.core.input.PhoneKey;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
-import com.elongatedorange.ophone.core.ui.FigurePose;
 import com.elongatedorange.ophone.core.ui.FontWeight;
-import com.elongatedorange.ophone.core.ui.ImageRef;
-import com.elongatedorange.ophone.core.ui.SkinInfo;
-import com.elongatedorange.ophone.core.ui.scene.Scene3D;
+import com.elongatedorange.ophone.core.ui.Motion;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.core.ui.widgets.Label;
 import com.elongatedorange.ophone.core.ui.widgets.TextField;
@@ -58,6 +55,66 @@ public final class PhoneOS {
     private App pressedIn;
     private boolean heldSent;
     private float pointerX, pointerY;
+
+    private static final Object LOCK = new Object(), HOME = new Object();
+    private static final float HOME_PILL_W = 134, HOME_PILL_H = 5, HOME_PILL_BOTTOM = 13;
+    private static final int HOME_PILL = 0x99FFFFFF;
+    static final float SWIPE_ZONE = 26, SWIPE_HOME = 110, SWIPE_TAP = 6;
+
+    private enum Kind { OPEN, CLOSE, SWITCH, UNLOCK, LOCK, PUSH, POP }
+
+    private static final class Transition {
+        final Kind kind;
+        final List<Consumer<Canvas>> outgoing;
+        final long start;
+        final float millis;
+        float pivotX, pivotY;
+        float fromScale = 1f, fromDx, fromDy;
+
+        Transition(Kind kind, List<Consumer<Canvas>> outgoing, long start) {
+            this.kind = kind;
+            this.outgoing = outgoing;
+            this.start = start;
+            this.millis = switch (kind) {
+                case OPEN, CLOSE -> 380f;
+                case UNLOCK -> 420f;
+                case PUSH, POP -> 320f;
+                default -> 240f;
+            };
+        }
+    }
+
+    private static final class Swipe {
+        final float startX, startY;
+        boolean dragging = true;
+        float targetUp, targetSide, shownUp, shownSide;
+        long lastNanos;
+
+        Swipe(float x, float y) {
+            startX = x;
+            startY = y;
+        }
+
+        float scale() {
+            return 1f - 0.6f * Motion.clamp(shownUp / 420f);
+        }
+
+        float dx() {
+            return Theme.SCREEN_W / 2f * (1 - scale()) + shownSide * 0.7f;
+        }
+
+        float dy() {
+            return Theme.SCREEN_H * (1 - scale()) - shownUp * 0.35f;
+        }
+    }
+
+    private Object shown;
+    private int shownDepth;
+    private Transition transition;
+    private List<Consumer<Canvas>> lastOps = List.of();
+    private Swipe swipe;
+    private Notification bannerShown;
+    private final Motion.Tween bannerDrop = new Motion.Tween(280f);
 
     public PhoneOS(PhoneContext ctx, List<App> apps) {
         this(ctx, apps, Clock.systemDefaultZone());
@@ -257,29 +314,212 @@ public final class PhoneOS {
     }
 
     public void draw(Canvas c, float partialTick) {
-        if (locked) {
-            List<Notification> recent = ctx.notifications().all();
-            guardScreen("the lock screen", c, canvas -> lockScreen.draw(canvas, ctx.settings(), recent));
+        Object now = locked ? LOCK : foreground == null ? HOME : foreground;
+        if (!Motion.enabled()) {
+            shown = now;
+            transition = null;
+            drawEntity(c, now, partialTick, false);
+            if (now != LOCK && foreground == null && now != HOME) drawEntity(c, HOME, partialTick, false);
         } else {
-            App app = foreground;
-            if (app != null) {
-                ClipCountingCanvas counted = new ClipCountingCanvas(c);
-                try {
-                    app.draw(counted, partialTick);
-                } catch (RuntimeException | LinkageError e) {
-                    counted.popRemaining();
-                    stop(app, "draw", e);
-                }
-            }
-            if (foreground == null) {
-                guardScreen("the home screen", c, canvas -> home.draw(canvas, ctx.settings(), ctx.notifications()::count));
-            }
-            drawStatusBar(c);
+            compose(c, now, partialTick);
         }
+        if (!locked) drawStatusBar(c);
         if (returnBarShown()) drawReturnBar(c);
         boolean sharing = sharingLive();
-        ctx.notifications().banner().ifPresent(n -> drawBanner(c, n, sharing));
+        drawBanners(c, sharing);
         if (sharing) drawSharingMark(c);
+    }
+
+    private List<Consumer<Canvas>> drawEntity(Canvas c, Object who, float partialTick, boolean record) {
+        Tape tape = new Tape(c, record);
+        if (who == LOCK) {
+            List<Notification> recent = ctx.notifications().all();
+            guardScreen("the lock screen", tape, canvas -> lockScreen.draw(canvas, ctx.settings(), recent));
+        } else if (who == HOME) {
+            guardScreen("the home screen", tape,
+                    canvas -> home.draw(canvas, ctx.settings(), ctx.notifications()::count));
+        } else {
+            App app = (App) who;
+            try {
+                app.draw(tape, partialTick);
+                tape.fillRoundRect((Theme.SCREEN_W - HOME_PILL_W) / 2f, Theme.SCREEN_H - HOME_PILL_BOTTOM,
+                        HOME_PILL_W, HOME_PILL_H, HOME_PILL_H / 2, HOME_PILL);
+            } catch (RuntimeException | LinkageError e) {
+                tape.popRemaining();
+                stop(app, "draw", e);
+            }
+        }
+        return tape.ops();
+    }
+
+    private void compose(Canvas c, Object now, float partialTick) {
+        long t = Motion.now();
+        Motion.Nav nav = Motion.takeRequest();
+        int depth = 0;
+        if (now instanceof App asked) {
+            depth = ask(asked, "screenDepth", asked::screenDepth, 0);
+            if (foreground != asked) now = locked ? LOCK : HOME;
+        }
+        if (now != shown) {
+            begin(kindFor(shown, now), t);
+        } else if (depth != shownDepth && swipe == null) {
+            begin(depth > shownDepth ? Kind.PUSH : Kind.POP, t);
+        } else if (nav != Motion.Nav.NONE && now instanceof App && swipe == null) {
+            begin(switch (nav) {
+                case PUSH -> Kind.PUSH;
+                case POP -> Kind.POP;
+                default -> Kind.SWITCH;
+            }, t);
+        }
+        shown = now;
+        shownDepth = depth;
+        Transition tr = transition;
+        float raw = tr == null ? 1f : (t - tr.start) / (tr.millis * 1_000_000f);
+        if (raw >= 1f) {
+            transition = null;
+            tr = null;
+        }
+        if (tr == null) {
+            if (swipe != null && now instanceof App) {
+                drawSwiped(c, now, partialTick, t);
+            } else {
+                swipe = null;
+                lastOps = drawEntity(c, now, partialTick, true);
+            }
+            return;
+        }
+        float p = Motion.easeOut(raw);
+        float w = Theme.SCREEN_W, h = Theme.SCREEN_H;
+        switch (tr.kind) {
+            case OPEN -> {
+                drawEntity(c, HOME, partialTick, false);
+                float sc = Motion.lerp(0.2f, 1f, p);
+                c.pushLayer(tr.pivotX * (1 - sc), tr.pivotY * (1 - sc), sc, Motion.clamp(raw * 4f));
+                lastOps = drawEntity(c, now, partialTick, true);
+                c.popLayer();
+            }
+            case CLOSE -> {
+                lastOps = drawEntity(c, now, partialTick, true);
+                float end = 0.16f;
+                float sc = Motion.lerp(tr.fromScale, end, p);
+                float dx = Motion.lerp(tr.fromDx, tr.pivotX * (1 - end), p);
+                float dy = Motion.lerp(tr.fromDy, tr.pivotY * (1 - end), p);
+                c.pushLayer(dx, dy, sc, 1f - Motion.clamp((raw - 0.55f) / 0.45f));
+                Tape.replay(tr.outgoing, c);
+                c.popLayer();
+            }
+            case SWITCH -> {
+                Tape.replay(tr.outgoing, c);
+                float sc = Motion.lerp(1.05f, 1f, p);
+                c.pushLayer(w / 2 * (1 - sc), h / 2 * (1 - sc), sc, Motion.clamp(raw * 1.6f));
+                lastOps = drawEntity(c, now, partialTick, true);
+                c.popLayer();
+            }
+            case UNLOCK -> {
+                float sc = Motion.lerp(0.9f, 1f, p);
+                c.fillRect(0, 0, w, h, Theme.BG);
+                c.pushLayer(w / 2 * (1 - sc), h / 2 * (1 - sc), sc, 1f);
+                lastOps = drawEntity(c, now, partialTick, true);
+                c.popLayer();
+                c.pushLayer(0, -h * p, 1f, 1f - Motion.clamp((raw - 0.4f) / 0.6f));
+                Tape.replay(tr.outgoing, c);
+                c.popLayer();
+            }
+            case LOCK -> {
+                Tape.replay(tr.outgoing, c);
+                c.pushLayer(0, 0, 1f, p);
+                lastOps = drawEntity(c, now, partialTick, true);
+                c.popLayer();
+            }
+            case PUSH -> {
+                c.fillRect(0, 0, w, h, Theme.BG);
+                c.pushLayer(-0.3f * w * p, 0, 1f, 1f);
+                Tape.replay(tr.outgoing, c);
+                c.popLayer();
+                c.fillRect(0, 0, w, h, Motion.fade(Theme.BG, 0.5f * p));
+                c.pushLayer(w * (1 - p), 0, 1f, 1f);
+                lastOps = drawEntity(c, now, partialTick, true);
+                c.popLayer();
+            }
+            case POP -> {
+                c.fillRect(0, 0, w, h, Theme.BG);
+                c.pushLayer(-0.3f * w * (1 - p), 0, 1f, 1f);
+                lastOps = drawEntity(c, now, partialTick, true);
+                c.popLayer();
+                c.fillRect(0, 0, w, h, Motion.fade(Theme.BG, 0.5f * (1 - p)));
+                c.pushLayer(w * p, 0, 1f, 1f);
+                Tape.replay(tr.outgoing, c);
+                c.popLayer();
+            }
+        }
+    }
+
+    private void drawSwiped(Canvas c, Object now, float partialTick, long t) {
+        Swipe sw = swipe;
+        float dt = sw.lastNanos == 0 ? 16f : Math.min(100f, (t - sw.lastNanos) / 1_000_000f);
+        sw.lastNanos = t;
+        float k = 1f - (float) Math.exp(-dt / 45f);
+        sw.shownUp += (sw.targetUp - sw.shownUp) * k;
+        sw.shownSide += (sw.targetSide - sw.shownSide) * k;
+        if (!sw.dragging && Math.abs(sw.shownUp) < 0.5f && Math.abs(sw.shownSide) < 0.5f) {
+            swipe = null;
+            lastOps = drawEntity(c, now, partialTick, true);
+            return;
+        }
+        drawEntity(c, HOME, partialTick, false);
+        c.pushLayer(sw.dx(), sw.dy(), sw.scale(), 1f);
+        lastOps = drawEntity(c, now, partialTick, true);
+        c.popLayer();
+    }
+
+    private Kind kindFor(Object from, Object to) {
+        if (to == LOCK) return Kind.LOCK;
+        if (from == LOCK) return Kind.UNLOCK;
+        if (from == HOME) return Kind.OPEN;
+        if (to == HOME) return Kind.CLOSE;
+        return Kind.SWITCH;
+    }
+
+    private void begin(Kind kind, long t) {
+        Transition tr = new Transition(kind, lastOps, t);
+        Object from = shown;
+        Swipe sw = swipe;
+        if (kind == Kind.CLOSE && sw != null) {
+            tr.fromScale = sw.scale();
+            tr.fromDx = sw.dx();
+            tr.fromDy = sw.dy();
+        }
+        swipe = null;
+        String id = kind == Kind.OPEN && foreground != null ? foreground.id()
+                : kind == Kind.CLOSE && from instanceof App left ? left.id() : null;
+        HomeScreen.Point pivot = id == null ? null : home.tileCentre(id).orElse(null);
+        tr.pivotX = pivot == null ? Theme.SCREEN_W / 2f : pivot.x();
+        tr.pivotY = pivot == null ? Theme.SCREEN_H * 0.6f : pivot.y();
+        transition = from == null ? null : tr;
+    }
+
+    private void drawBanners(Canvas c, boolean sharing) {
+        Optional<Notification> banner = ctx.notifications().banner();
+        if (!Motion.enabled()) {
+            banner.ifPresent(n -> drawBanner(c, n, sharing));
+            return;
+        }
+        if (banner.isPresent()) {
+            if (!banner.get().equals(bannerShown)) bannerDrop.snap(0f);
+            bannerShown = banner.get();
+            bannerDrop.target(1f);
+        } else {
+            bannerDrop.target(0f);
+        }
+        float v = bannerDrop.value();
+        Notification n = bannerShown;
+        if (n == null || v <= 0.01f) {
+            if (banner.isEmpty()) bannerShown = null;
+            return;
+        }
+        c.pushLayer(0, -(BANNER_Y + BANNER_H) * (1f - v), 1f, v);
+        drawBanner(c, n, sharing);
+        c.popLayer();
     }
 
     private boolean sharingLive() {
@@ -380,10 +620,23 @@ public final class PhoneOS {
             }
         } else if (active()) {
             App app = foreground;
+            if (y >= Theme.SCREEN_H - SWIPE_ZONE) {
+                swipe = new Swipe(x, y);
+                return;
+            }
             TextField.phoneTapped(x, y);
             call(app, "onTap", () -> app.onTap(x, y));
             if (foreground == app && active()) pressedIn = app;
         }
+    }
+
+    public void altTap(float x, float y) {
+        if (locked || foreground == null || !active() || notificationAt(x, y) != null
+                || y >= Theme.SCREEN_H - SWIPE_ZONE) {
+            return;
+        }
+        App app = foreground;
+        call(app, "onAltTap", () -> app.onAltTap(x, y));
     }
 
     private Notification notificationAt(float x, float y) {
@@ -423,6 +676,17 @@ public final class PhoneOS {
         pointerX = Math.max(0f, Math.min(Theme.SCREEN_W, x));
         pointerY = Math.max(0f, Math.min(Theme.SCREEN_H, y));
         if (!held) pressedIn = null;
+        Swipe sw = swipe;
+        if (sw != null && sw.dragging) {
+            if (!active()) {
+                swipe = null;
+            } else if (held) {
+                sw.targetUp = Math.max(0f, sw.startY - pointerY);
+                sw.targetSide = pointerX - sw.startX;
+            } else {
+                endSwipe(sw);
+            }
+        }
         if (!active()) {
             heldSent = false;
             return;
@@ -434,7 +698,40 @@ public final class PhoneOS {
         call(app, "onPointer", () -> app.onPointer(px, py, heldInApp));
     }
 
+    private void endSwipe(Swipe sw) {
+        sw.dragging = false;
+        float up = sw.startY - pointerY;
+        if (up >= SWIPE_HOME) {
+            if (!Motion.enabled()) swipe = null;
+            goHome();
+            return;
+        }
+        boolean tapped = up < SWIPE_TAP && Math.abs(pointerX - sw.startX) < SWIPE_TAP;
+        sw.targetUp = 0f;
+        sw.targetSide = 0f;
+        if (!Motion.enabled()) swipe = null;
+        if (tapped && active()) {
+            swipe = null;
+            App app = foreground;
+            float x = sw.startX, y = sw.startY;
+            TextField.phoneTapped(x, y);
+            call(app, "onTap", () -> app.onTap(x, y));
+        }
+    }
+
+    private void goHome() {
+        App app = foreground;
+        if (app == null) return;
+        releasePointer();
+        if (foreground != app) return;
+        foreground = null;
+        TextField.blurAll();
+        call(app, "onClose", app::onClose);
+        closeSuspended();
+    }
+
     public void releasePointer() {
+        if (swipe != null && swipe.dragging) swipe = null;
         App app = pressedIn;
         boolean tell = heldSent && app != null && app == foreground && active();
         pressedIn = null;
@@ -548,12 +845,11 @@ public final class PhoneOS {
         }
     }
 
-    private void guardScreen(String name, Canvas c, Consumer<Canvas> draw) {
-        ClipCountingCanvas counted = new ClipCountingCanvas(c);
+    private void guardScreen(String name, Tape tape, Consumer<Canvas> draw) {
         try {
-            draw.accept(counted);
+            draw.accept(tape);
         } catch (RuntimeException | LinkageError e) {
-            counted.popRemaining();
+            tape.popRemaining();
             report(name + ": draw", e);
         }
     }
@@ -562,57 +858,6 @@ public final class PhoneOS {
         try {
             failureReporter.accept(what, failure);
         } catch (RuntimeException ignored) {
-        }
-    }
-
-    private static final class ClipCountingCanvas implements Canvas {
-        private final Canvas c;
-        private int depth;
-
-        ClipCountingCanvas(Canvas c) { this.c = c; }
-
-        void popRemaining() {
-            for (; depth > 0; depth--) c.popClip();
-        }
-
-        @Override public void fillRect(float x, float y, float w, float h, int argb) { c.fillRect(x, y, w, h, argb); }
-
-        @Override public void fillRoundRect(float x, float y, float w, float h, float radius, int argb) {
-            c.fillRoundRect(x, y, w, h, radius, argb);
-        }
-
-        @Override public void gradient(float x, float y, float w, float h, int topArgb, int bottomArgb) {
-            c.gradient(x, y, w, h, topArgb, bottomArgb);
-        }
-
-        @Override public void text(String s, float x, float y, float size, FontWeight weight, int argb, Align align) {
-            c.text(s, x, y, size, weight, argb, align);
-        }
-
-        @Override public float textWidth(String s, float size, FontWeight weight) { return c.textWidth(s, size, weight); }
-
-        @Override public void image(ImageRef ref, float x, float y, float w, float h, float cornerRadius) {
-            c.image(ref, x, y, w, h, cornerRadius);
-        }
-
-        @Override public void playerFigure(float x, float y, float height, FigurePose pose) {
-            c.playerFigure(x, y, height, pose);
-        }
-
-        @Override public SkinInfo playerSkin() { return c.playerSkin(); }
-
-        @Override public void scene(float x, float y, float w, float h, Scene3D scene) {
-            c.scene(x, y, w, h, scene);
-        }
-
-        @Override public void pushClip(float x, float y, float w, float h) {
-            c.pushClip(x, y, w, h);
-            depth++;
-        }
-
-        @Override public void popClip() {
-            c.popClip();
-            if (depth > 0) depth--;
         }
     }
 }

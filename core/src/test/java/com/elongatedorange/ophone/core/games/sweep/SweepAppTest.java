@@ -92,12 +92,20 @@ class SweepAppTest {
     }
 
     private static long covers(List<String> calls) {
-        String end = ", " + SweepApp.TILE + ", " + (SweepApp.TILE - SweepApp.LIP) + ", " + SweepApp.TILE_RADIUS + ", "
-                + SweepApp.COVER + ")";
-        return calls.stream().filter(s -> s.startsWith("fillRoundRect(") && s.endsWith(end)).count();
+        String start = "image(" + SweepApp.COVER_TEX + ", ";
+        String size = ", " + SweepApp.TILE + ", " + (SweepApp.TILE - SweepApp.LIP) + ", ";
+        return calls.stream().filter(s -> s.startsWith(start) && s.contains(size)).count();
     }
 
     private static long colour(List<String> calls, int argb) {
+        ImageRef tex = argb == SweepApp.CREEPER_GREEN ? SweepApp.CREEPER_TEX
+                : argb == SweepApp.STRUCK ? SweepApp.STRUCK_TEX
+                : argb == SweepApp.WRONG ? SweepApp.WRONG_TEX
+                : argb == SweepApp.WON_COVER ? SweepApp.WON_TEX : null;
+        if (tex != null) {
+            String start = "image(" + tex + ", ";
+            return calls.stream().filter(s -> s.startsWith(start)).count();
+        }
         return calls.stream().filter(s -> s.startsWith("fill") && s.endsWith(", " + argb + ")")).count();
     }
 

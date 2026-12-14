@@ -45,6 +45,11 @@ public final class VideoCapture {
     }
 
     public void beforeFrame(Minecraft mc) {
+        callCamera(mc);
+        if (OPhoneClient.context() != null) OPhoneClient.context().pumpRecording();
+    }
+
+    private void callCamera(Minecraft mc) {
         try {
             MediaEngine engine = media.engine();
             Calls c = calls.get();

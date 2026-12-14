@@ -44,6 +44,7 @@ public final class Online {
     private final Path accountsRoot;
     private final Consumer<UnaryOperator<Settings>> updateSettings;
     private final Contacts contacts;
+    private final Groups groups;
     private final Messenger messenger;
     private final Calls calls;
     private final Boards boards;
@@ -69,7 +70,8 @@ public final class Online {
         this.updateSettings = updateSettings;
         this.contacts = new Contacts(client, this::allowed);
         this.boards = new Boards(client, this::allowed, scores, playerName, nowMillis);
-        this.messenger = new Messenger(client, contacts, () -> store, this::usableStore, () -> account, photos,
+        this.groups = new Groups(client, this::allowed);
+        this.messenger = new Messenger(client, contacts, groups, () -> store, this::usableStore, () -> account, photos,
                 notifications, nowMillis, background);
         this.locations = new Locations(client, contacts, messenger, position, notifications, nowMillis,
                 this::allowed, this::usableStore);
@@ -107,6 +109,14 @@ public final class Online {
 
     public Messenger messenger() {
         return messenger;
+    }
+
+    public Groups groups() {
+        return groups;
+    }
+
+    public void setClips(com.elongatedorange.ophone.core.data.ClipIndex clips) {
+        messenger.setClips(clips);
     }
 
     public Calls calls() {
@@ -195,6 +205,7 @@ public final class Online {
         locations.reset();
         calls.reset();
         contacts.clear();
+        groups.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()));
         boards.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()));
         account = uuid;
         store = uuid == null ? null : new MessageStore(accountsRoot.resolve(uuid.toString()));
@@ -267,6 +278,7 @@ public final class Online {
             });
         } else {
             contacts.connectionLost();
+            groups.connectionLost();
             if (deleteDone != null) {
                 deleteConnectionLost = true;
             }
@@ -291,6 +303,7 @@ public final class Online {
             case S2C.Error e when deleteDone != null && e.re() == deleteRequestId -> settleDelete(false);
             default -> {
                 contacts.handle(m);
+                groups.handle(m);
                 messenger.handle(m);
                 locations.handle(m);
                 boards.handle(m);

@@ -12,7 +12,24 @@ public sealed interface C2S {
     record ContactRemove(int id, UUID uuid) implements C2S {}
     record Block(int id, UUID uuid) implements C2S {}
     record Unblock(int id, UUID uuid) implements C2S {}
-    record Send(UUID to, String clientMsgId, String text, String photoBase64, String card) implements C2S {}
+    record Send(UUID to, String clientMsgId, String text, String photoBase64, String card, UUID group, String video)
+            implements C2S {
+        public Send(UUID to, String clientMsgId, String text, String photoBase64, String card) {
+            this(to, clientMsgId, text, photoBase64, card, null, null);
+        }
+    }
+
+    record BlobPart(String blobId, int index, int total, String chunk) implements C2S {}
+
+    record ContactCancel(int id, String name) implements C2S {}
+
+    record GroupCreate(int id, String title, List<UUID> members) implements C2S {}
+
+    record GroupAdd(int id, UUID group, UUID who) implements C2S {}
+
+    record GroupLeave(int id, UUID group) implements C2S {}
+
+    record GroupRename(int id, UUID group, String title) implements C2S {}
     record Ack(String serverMsgId) implements C2S {}
     record Report(int id, UUID about, String reason, List<ReportedMessage> messages) implements C2S {}
     record Presence(String serverHash, PhoneStateWire state, AppCategory category, int caseColor, boolean mainHand)

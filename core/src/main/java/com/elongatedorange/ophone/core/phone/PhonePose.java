@@ -3,7 +3,7 @@ package com.elongatedorange.ophone.core.phone;
 import com.elongatedorange.ophone.core.ui.Theme;
 
 public final class PhonePose {
-    public static final float BODY_W = 0.075f;
+    public static final float BODY_W = 0.080f;
     public static final float BODY_H = 0.16f;
     public static final float BODY_D = 0.009f;
     public static final float SCREEN_W = 0.069f;

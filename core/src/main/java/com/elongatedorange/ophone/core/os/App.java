@@ -29,6 +29,8 @@ public interface App {
 
     default boolean onTap(float x, float y) { return false; }
 
+    default boolean onAltTap(float x, float y) { return false; }
+
     default boolean onScroll(float x, float y, float amount) { return false; }
 
     default void onPointer(float x, float y, boolean held) {}
@@ -50,4 +52,6 @@ public interface App {
     default String folder() { return null; }
 
     default AppCategory category() { return AppCategory.OTHER; }
+
+    default int screenDepth() { return 0; }
 }

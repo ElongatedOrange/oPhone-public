@@ -10,6 +10,7 @@ import com.elongatedorange.ophone.core.online.Online;
 import com.elongatedorange.ophone.core.online.OnlineGate;
 import com.elongatedorange.ophone.core.online.OnlineStatus;
 import com.elongatedorange.ophone.core.os.App;
+import com.elongatedorange.ophone.core.phone.CaseDesign;
 import com.elongatedorange.ophone.core.os.Notification;
 import com.elongatedorange.ophone.core.os.PhoneContext;
 import com.elongatedorange.ophone.core.ui.Align;
@@ -24,9 +25,11 @@ import com.elongatedorange.ophone.core.update.Installable;
 import com.elongatedorange.ophone.protocol.S2C;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -48,23 +51,26 @@ public final class SettingsApp implements App {
     static final int[] CASE_COLOURS = {
         0xFF1C1C1E, 0xFFF2F2F7, 0xFF0A84FF, 0xFFFF453A, 0xFF34C759, 0xFFFFD60A, 0xFFBF5AF2, 0xFFFF9F0A};
 
-    private static final float PAD = 16;
+    private static final float PAD = 32, CARD_X = 16, CARD_W = Theme.SCREEN_W - 2 * CARD_X, CARD_R = 14;
+    private static final float GAP = 20, NAV_H = 54, LEAD_H = 8, CAPTION_SIZE = 13;
+    private static final int CARD = 0xFF1C1C1E;
+    static final float BACK_W = 130, BACK_TOP = 36, BACK_BOTTOM = 88;
     private static final float ROW_H = 48, HEADER_H = 44, OPTION_H = 44;
     private static final float WALLPAPER_H = 172, CASE_H = 88;
     private static final float TEXT_SIZE = 17, HEADER_SIZE = 17, SMALL_SIZE = 14;
-    private static final int SEPARATOR = 0xFF2C2C2E, OUTLINE = 0xFF48484A;
+    private static final int SEPARATOR = 0xFF38383A, OUTLINE = 0xFF48484A;
 
     static final float PREVIEW_Y = 40, PREVIEW_W = 56, PREVIEW_H = 121, PREVIEW_GAP = 20;
     static final float RING = 3, RING_RADIUS = 10;
     static final float PREVIEW_CENTER_Y = PREVIEW_Y + PREVIEW_H / 2;
 
-    static final float SWATCH_D = 30, SWATCH_STEP = 41, SWATCH_TOP = 40;
+    static final float SWATCH_D = 28, SWATCH_STEP = 37, SWATCH_TOP = 40;
     static final float SWATCH_CENTER_Y = SWATCH_TOP + SWATCH_D / 2;
 
     private static final float TOGGLE_W = 51, TOGGLE_H = 31;
 
     static final String GLOBAL_BOARDS = "Show me on global leaderboards";
-    static final String GLOBAL_BOARDS_SIGNED_OUT = "Available when you're signed in online.";
+    static final String GLOBAL_BOARDS_SIGNED_OUT = "Available once you're signed in.";
     private static final float GLOBAL_BOARDS_OFF_H = 68;
 
     static final String RECONNECT = "Reconnect";
@@ -89,6 +95,25 @@ public final class SettingsApp implements App {
 
     private enum DeleteState { IDLE, ARMED, PENDING, FAILED }
 
+    enum Page {
+        ROOT("Settings", 0), APPEARANCE("Appearance", 0xFF0A84FF), SOUNDS("Sounds", 0xFFFF375F),
+        PHONE("Phone", 0xFF5E5CE6), CALLS("Calls", 0xFF34C759), GAMES("Games", 0xFFFF9F0A),
+        UPDATE("Software update", 0xFF8E8E93), ONLINE("Online", 0xFF30B0C7);
+
+        final String title;
+        final int colour;
+
+        Page(String title, int colour) {
+            this.title = title;
+            this.colour = colour;
+        }
+    }
+
+    private Page page = Page.ROOT;
+    private Page building = Page.ROOT;
+    private final Map<Page, List<Widget>> pageRows = new EnumMap<>(Page.class);
+    private final Map<Page, ListView> lists = new EnumMap<>(Page.class);
+
     private final Clock clock;
     private final Supplier<MediaEngine> engine;
     private List<AudioDevice> microphones = List.of();
@@ -96,8 +121,6 @@ public final class SettingsApp implements App {
     private int ticks;
     private PhoneContext ctx;
     private final List<Row> rows = new ArrayList<>();
-    private final List<Widget> listRows = new ArrayList<>();
-    private ListView list;
     private List<S2C.Contact> blockedShown = List.of();
     private boolean allowedShown;
     private boolean boardsAnswerable;
@@ -137,12 +160,52 @@ public final class SettingsApp implements App {
         if (deleteState != DeleteState.PENDING) deleteState = DeleteState.IDLE;
         microphones = devices(true);
         speakers = devices(false);
+        page = Page.ROOT;
+        pageRows.clear();
+        lists.clear();
+        for (Page each : Page.values()) {
+            List<Widget> widgets = new ArrayList<>();
+            ListView view = new ListView(widgets);
+            view.x = 0;
+            view.y = LIST_Y;
+            view.w = Theme.SCREEN_W;
+            view.h = LIST_H;
+            pageRows.put(each, widgets);
+            lists.put(each, view);
+        }
         rebuildRows();
-        list = new ListView(listRows);
-        list.x = 0;
-        list.y = LIST_Y;
-        list.w = Theme.SCREEN_W;
-        list.h = LIST_H;
+    }
+
+    Page page() {
+        return page;
+    }
+
+    boolean reveal(String key) {
+        refreshOnlineRows();
+        for (Row r : rows) {
+            if (r.key.equals(key)) {
+                page = r.page;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void show(Page next) {
+        if (next == page) return;
+        page = next;
+    }
+
+    @Override
+    public int screenDepth() {
+        return page == Page.ROOT ? 0 : 1;
+    }
+
+    @Override
+    public boolean onBack() {
+        if (page == Page.ROOT) return false;
+        show(Page.ROOT);
+        return true;
     }
 
     Widget row(String key) {
@@ -169,8 +232,109 @@ public final class SettingsApp implements App {
     private void rebuildRows() {
         rows.clear();
         buildRows();
-        listRows.clear();
-        listRows.addAll(rows);
+        for (List<Widget> widgets : pageRows.values()) widgets.clear();
+        Row previous = null;
+        for (Row r : rows) {
+            List<Widget> widgets = pageRows.get(r.page);
+            boolean first = widgets.isEmpty() || previous == null || previous.page != r.page || previous.caption
+                    || r.apart;
+            r.roundTop = first;
+            r.roundBottom = true;
+            if (previous != null && previous.page == r.page && !r.caption && !previous.caption && !r.apart) {
+                previous.roundBottom = false;
+            }
+            widgets.add(r);
+            previous = r;
+        }
+        if (pageRows.get(page).isEmpty()) page = Page.ROOT;
+    }
+
+    private void buildRoot() {
+        building = Page.ROOT;
+        for (Page each : Page.values()) {
+            if (each == Page.ROOT || (each == Page.UPDATE && !ctx.modUpdate().supported())) continue;
+            rows.add(new Row("page:" + each.name().toLowerCase(Locale.ROOT), null, NAV_H,
+                    (c, r) -> paintNav(c, r, each),
+                    (r, x, y) -> {
+                        show(each);
+                        return true;
+                    }));
+        }
+    }
+
+    private String summary(Page each) {
+        return switch (each) {
+            case SOUNDS -> ctx.settings().doNotDisturb() ? "Do Not Disturb" : "";
+            case ONLINE -> ctx.online().gate().allowed() && ctx.online().status() == OnlineStatus.ONLINE ? "Online" : "";
+            case UPDATE -> ctx.modUpdate().state() == Installable.State.AVAILABLE ? "1" : "";
+            default -> "";
+        };
+    }
+
+    private void paintNav(Canvas c, Row r, Page each) {
+        float side = 30, ix = PAD - 4, iy = r.y + (r.h - side) / 2;
+        c.fillRoundRect(ix, iy, side, side, 8, each.colour);
+        paintGlyph(c, each, ix + side / 2, iy + side / 2);
+        c.text(each.title, ix + side + 12, r.y + (r.h - TEXT_SIZE) / 2, TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT,
+                Align.LEFT);
+        float right = Theme.SCREEN_W - PAD;
+        c.text("\u203A", right, r.y + (r.h - 22) / 2 - 1, 22, FontWeight.REGULAR, OUTLINE, Align.RIGHT);
+        String value = summary(each);
+        if (value.equals("1")) {
+            c.fillRoundRect(right - 40, r.y + (r.h - 20) / 2, 20, 20, 10, Theme.DANGER);
+            c.text(value, right - 30, r.y + (r.h - 13) / 2, 13, FontWeight.SEMIBOLD, Theme.TEXT, Align.CENTER);
+        } else if (!value.isEmpty()) {
+            c.text(value, right - 18, r.y + (r.h - 15) / 2, 15, FontWeight.REGULAR, Theme.TEXT_DIM, Align.RIGHT);
+        }
+    }
+
+    private static void dot(Canvas c, float cx, float cy, float r, int argb) {
+        c.fillRoundRect(cx - r, cy - r, 2 * r, 2 * r, r, argb);
+    }
+
+    private static void paintGlyph(Canvas c, Page each, float cx, float cy) {
+        int w = Theme.TEXT;
+        switch (each) {
+            case APPEARANCE -> {
+                c.fillRoundRect(cx - 8, cy - 6, 16, 12, 3, w);
+                dot(c, cx - 3, cy - 1.5f, 2, each.colour);
+                c.fillRoundRect(cx - 1, cy + 0.5f, 7, 3.5f, 1.5f, each.colour);
+            }
+            case SOUNDS -> {
+                c.fillRoundRect(cx - 8, cy - 2, 3, 6, 1.5f, w);
+                c.fillRoundRect(cx - 3.5f, cy - 6, 3, 13, 1.5f, w);
+                c.fillRoundRect(cx + 1, cy - 4, 3, 9, 1.5f, w);
+                c.fillRoundRect(cx + 5.5f, cy - 1, 3, 4, 1.5f, w);
+            }
+            case PHONE -> {
+                c.fillRoundRect(cx - 5, cy - 9, 10, 18, 3, w);
+                c.fillRoundRect(cx - 3.5f, cy - 7, 7, 12, 1.5f, each.colour);
+            }
+            case CALLS -> {
+                c.fillRoundRect(cx - 9, cy - 5, 12, 10, 3, w);
+                c.fillRoundRect(cx + 4, cy - 3, 5, 6, 2, w);
+            }
+            case GAMES -> {
+                c.fillRoundRect(cx - 9, cy - 5, 18, 10, 5, w);
+                c.fillRect(cx - 6, cy - 0.75f, 5, 1.5f, each.colour);
+                c.fillRect(cx - 4.25f, cy - 2.5f, 1.5f, 5, each.colour);
+                dot(c, cx + 4.5f, cy, 1.5f, each.colour);
+            }
+            case UPDATE -> {
+                c.fillRoundRect(cx - 1.5f, cy - 8, 3, 10, 1.5f, w);
+                c.fillRoundRect(cx - 5, cy - 1, 10, 3, 1.5f, w);
+                c.fillRoundRect(cx - 3, cy + 1, 6, 3, 1.5f, w);
+                c.fillRoundRect(cx - 7, cy + 6, 14, 2.5f, 1.25f, w);
+            }
+            case ONLINE -> {
+                dot(c, cx, cy, 8, w);
+                dot(c, cx, cy, 6, each.colour);
+                c.fillRect(cx - 7, cy - 0.75f, 14, 1.5f, w);
+                c.fillRoundRect(cx - 3, cy - 7, 6, 14, 3, w);
+                c.fillRoundRect(cx - 1.5f, cy - 5.5f, 3, 11, 1.5f, each.colour);
+            }
+            default -> { }
+        }
     }
 
     private void refreshOnlineRows() {
@@ -182,6 +346,8 @@ public final class SettingsApp implements App {
     }
 
     private void buildRows() {
+        buildRoot();
+        building = Page.APPEARANCE;
         rows.add(new Row("wallpaper:builtin", "wallpaper", WALLPAPER_H, this::paintWallpaper, this::tapWallpaper));
         rows.add(new Row("wallpaper:photos", "wallpaper", ROW_H,
                 (c, r) -> c.text("Choose from Photos", PAD, r.y + (r.h - TEXT_SIZE) / 2, TEXT_SIZE,
@@ -191,6 +357,8 @@ public final class SettingsApp implements App {
                     return true;
                 }));
         rows.add(new Row("caseColor", "caseColor", CASE_H, this::paintCase, this::tapCase));
+        rows.add(new Row("caseDesign", "caseColor", DESIGN_H, this::paintDesigns, this::tapDesign));
+        building = Page.SOUNDS;
         rows.add(header("ringtone:header", "Ringtone"));
         for (String tone : RINGTONES) {
             rows.add(new Row("ringtone:" + tone, "ringtone", OPTION_H,
@@ -202,23 +370,29 @@ public final class SettingsApp implements App {
                     }));
         }
         rows.add(toggleRow("doNotDisturb", "Do Not Disturb",
-                () -> ctx.settings().doNotDisturb(), on -> change(s -> s.withDoNotDisturb(on))));
+                () -> ctx.settings().doNotDisturb(), on -> change(s -> s.withDoNotDisturb(on))).apart());
+        building = Page.PHONE;
         rows.add(toggleRow("hidePhone", "Hide my phone from others",
                 () -> ctx.settings().hidePhone(), on -> change(s -> s.withHidePhone(on))));
         rows.add(toggleRow("lowerOnDamage", "Lower phone when hurt",
                 () -> ctx.settings().lowerOnDamage(), on -> change(s -> s.withLowerOnDamage(on))));
         rows.add(toggleRow("phoneInMainHand", "Hold phone in main hand",
                 () -> ctx.settings().phoneInMainHand(), on -> change(s -> s.withPhoneInMainHand(on))));
+        building = Page.CALLS;
         buildCallRows();
-        rows.add(header("games:header", "Games"));
+        building = Page.GAMES;
+        rows.add(lead("games:header"));
         boardsAnswerable = ctx.online().boards().canAnswer();
         rows.add(new Row("globalBoards", null, boardsAnswerable ? ROW_H : GLOBAL_BOARDS_OFF_H, this::paintGlobalBoards,
                 (r, x, y) -> tapGlobalBoards()));
         if (ctx.modUpdate().supported()) {
-            rows.add(header("update:header", "Software update"));
+            building = Page.UPDATE;
+            rows.add(lead("update:header"));
             rows.add(installRow("update", ctx.modUpdate(), "oPhone", SettingsApp::updateLine));
         }
+        building = Page.ONLINE;
         buildOnlineRows();
+        building = Page.ROOT;
     }
 
     static final String CALL_LIBRARY = "Call library";
@@ -295,7 +469,7 @@ public final class SettingsApp implements App {
     }
 
     private void buildCallRows() {
-        rows.add(header("calls:header", "Calls"));
+        rows.add(lead("calls:header"));
         Installable library = ctx.callLibrary();
         if (library.bytes() > 0 || library.state() != Installable.State.INSTALLED) {
             rows.add(installRow("callLibrary", library, CALL_LIBRARY, SettingsApp::libraryLine));
@@ -321,10 +495,7 @@ public final class SettingsApp implements App {
 
     private void deviceRows(String field, String title, List<AudioDevice> devices, DeviceField chosen,
                             Consumer<String> select) {
-        rows.add(new Row(field + ":header", null, HEADER_H,
-                (c, r) -> c.text(title, PAD, r.y + (r.h - TEXT_SIZE) / 2, TEXT_SIZE, FontWeight.REGULAR,
-                        Theme.TEXT_DIM, Align.LEFT),
-                (r, x, y) -> false));
+        rows.add(header(field + ":header", title));
         DeviceField shown = s -> AudioChoices.listed(chosen.of(s), devices);
         rows.add(deviceRow(field + ":default", field, SYSTEM_DEFAULT, null, shown, select));
         for (AudioDevice d : devices) {
@@ -337,8 +508,8 @@ public final class SettingsApp implements App {
         return new Row(key, field, OPTION_H,
                 (c, r) -> {
                     String shown = MessagesApp.ellipsize(c, text == null || text.isBlank() ? id : text, TEXT_SIZE,
-                            FontWeight.REGULAR, Theme.SCREEN_W - 5 * PAD);
-                    c.text(shown, PAD * 2, r.y + (r.h - TEXT_SIZE) / 2, TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT,
+                            FontWeight.REGULAR, Theme.SCREEN_W - 2 * PAD - 24);
+                    c.text(shown, PAD, r.y + (r.h - TEXT_SIZE) / 2, TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT,
                             Align.LEFT);
                     if (Objects.equals(id, chosen.of(ctx.settings()))) {
                         float d = 12;
@@ -452,15 +623,23 @@ public final class SettingsApp implements App {
         return true;
     }
 
-    private static Row header(String key, String text) {
-        return new Row(key, null, HEADER_H,
-                (c, r) -> c.text(text, PAD, r.y + (r.h - HEADER_SIZE) / 2, HEADER_SIZE, FontWeight.SEMIBOLD,
-                        Theme.TEXT, Align.LEFT),
+    private Row header(String key, String text) {
+        Row row = new Row(key, null, HEADER_H,
+                (c, r) -> c.text(text, PAD, r.y + r.h - CAPTION_SIZE - 8, CAPTION_SIZE,
+                        FontWeight.REGULAR, Theme.TEXT_DIM, Align.LEFT),
                 (r, x, y) -> false);
+        row.caption = true;
+        return row;
+    }
+
+    private Row lead(String key) {
+        Row row = new Row(key, null, LEAD_H, (c, r) -> { }, (r, x, y) -> false);
+        row.caption = true;
+        return row;
     }
 
     private void buildOnlineRows() {
-        rows.add(header("online:header", "Online"));
+        rows.add(lead("online:header"));
         rows.add(new Row("online:status", null, STATUS_H, this::paintStatus,
                 (r, x, y) -> {
                     if (!reconnectShown() || x < Theme.SCREEN_W - PAD - ACTION_W) return false;
@@ -490,7 +669,8 @@ public final class SettingsApp implements App {
         }
         allowedShown = ctx.online().gate().allowed();
         if (allowedShown) {
-            rows.add(new Row("online:delete", null, DELETE_H, this::paintDelete, (r, x, y) -> tapDelete()));
+            rows.add(new Row("online:delete", null, DELETE_H + GAP, this::paintDelete, (r, x, y) -> tapDelete())
+                    .apart());
         }
     }
 
@@ -665,7 +845,7 @@ public final class SettingsApp implements App {
         int current = ctx.settings().caseColor();
         for (int i = 0; i < CASE_COLOURS.length; i++) {
             float sx = swatchCenterX(i) - SWATCH_D / 2, sy = r.y + SWATCH_TOP;
-            if (CASE_COLOURS[i] == current) {
+            if (CaseDesign.colour(CASE_COLOURS[i]) == CaseDesign.colour(current)) {
                 c.fillRoundRect(sx - RING, sy - RING, SWATCH_D + 2 * RING, SWATCH_D + 2 * RING,
                         SWATCH_D / 2 + RING, Theme.ACCENT);
             }
@@ -679,7 +859,58 @@ public final class SettingsApp implements App {
         for (int i = 0; i < CASE_COLOURS.length; i++) {
             if (Math.abs(x - swatchCenterX(i)) <= SWATCH_STEP / 2) {
                 int colour = CASE_COLOURS[i];
-                change(s -> s.withCaseColor(colour));
+                change(s -> s.withCaseColor(CaseDesign.of(s.caseColor()).on(colour)));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static final float DESIGN_W = 50, DESIGN_TILE_H = 100, DESIGN_STEP_X = 61, DESIGN_STEP_Y = 128;
+    static final float DESIGN_TOP = 40, DESIGN_H = DESIGN_TOP + 2 * DESIGN_STEP_Y + 4;
+    static final int DESIGNS_PER_ROW = 5;
+
+    static float designX(int i) {
+        return PAD + (i % DESIGNS_PER_ROW) * DESIGN_STEP_X;
+    }
+
+    static float designY(int i) {
+        return DESIGN_TOP + (i / DESIGNS_PER_ROW) * DESIGN_STEP_Y;
+    }
+
+    private void paintDesigns(Canvas c, Row r) {
+        c.text("Case design", PAD, r.y + 10, HEADER_SIZE, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
+        int current = ctx.settings().caseColor();
+        CaseDesign chosen = CaseDesign.of(current);
+        CaseDesign[] designs = CaseDesign.values();
+        for (int i = 0; i < designs.length; i++) {
+            CaseDesign design = designs[i];
+            float x = designX(i), y = r.y + designY(i);
+            if (design == chosen) {
+                c.fillRoundRect(x - RING, y - RING, DESIGN_W + 2 * RING, DESIGN_TILE_H + 2 * RING, 9 + RING,
+                        Theme.ACCENT);
+            }
+            c.fillRoundRect(x - 1, y - 1, DESIGN_W + 2, DESIGN_TILE_H + 2, 10, OUTLINE);
+            c.fillRoundRect(x, y, DESIGN_W, DESIGN_TILE_H, 9, CaseDesign.colour(current));
+            if (design != CaseDesign.PLAIN) {
+                c.image(new ImageRef.Builtin(design.tinted() ? design.shade() : design.texture()), x, y, DESIGN_W,
+                        DESIGN_TILE_H, 9);
+            }
+            c.fillRoundRect(x + 5, y + 5, 19, 19, 6, 0xFF101012);
+            c.fillRoundRect(x + 8, y + 8, 6, 6, 3, 0xFF3A3A44);
+            c.fillRoundRect(x + 15, y + 15, 6, 6, 3, 0xFF3A3A44);
+            c.text(design.label(), x + DESIGN_W / 2, y + DESIGN_TILE_H + 6, 11, FontWeight.REGULAR,
+                    design == chosen ? Theme.TEXT : Theme.TEXT_DIM, Align.CENTER);
+        }
+    }
+
+    private boolean tapDesign(Row r, float x, float y) {
+        CaseDesign[] designs = CaseDesign.values();
+        for (int i = 0; i < designs.length; i++) {
+            float left = designX(i), top = r.y + designY(i);
+            if (x >= left - 4 && x < left + DESIGN_W + 4 && y >= top && y < top + DESIGN_TILE_H + 20) {
+                CaseDesign design = designs[i];
+                change(s -> s.withCaseColor(design.on(s.caseColor())));
                 return true;
             }
         }
@@ -688,7 +919,7 @@ public final class SettingsApp implements App {
 
     private void paintRingtone(Canvas c, Row r, String tone) {
         String name = tone.substring(0, 1).toUpperCase(Locale.ROOT) + tone.substring(1);
-        c.text(name, PAD * 2, r.y + (r.h - TEXT_SIZE) / 2, TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT, Align.LEFT);
+        c.text(name, PAD, r.y + (r.h - TEXT_SIZE) / 2, TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT, Align.LEFT);
         if (tone.equals(ctx.settings().ringtone())) {
             float d = 12;
             c.fillRoundRect(Theme.SCREEN_W - PAD - d, r.y + (r.h - d) / 2, d, d, d / 2, Theme.ACCENT);
@@ -698,32 +929,44 @@ public final class SettingsApp implements App {
     @Override
     public void draw(Canvas c, float partialTick) {
         c.fillRect(0, 0, Theme.SCREEN_W, Theme.SCREEN_H, Theme.BG);
-        c.text("Settings", 20, 54, 30, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
         refreshOnlineRows();
-        list.draw(c);
+        if (page == Page.ROOT) {
+            c.text("Settings", 20, 54, 30, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
+        } else {
+            c.text("\u2039", 14, 48, 28, FontWeight.REGULAR, Theme.ACCENT, Align.LEFT);
+            c.text("Settings", 30, 56, TEXT_SIZE, FontWeight.REGULAR, Theme.ACCENT, Align.LEFT);
+            c.text(page.title, Theme.SCREEN_W / 2f, 56, TEXT_SIZE, FontWeight.SEMIBOLD, Theme.TEXT, Align.CENTER);
+        }
+        lists.get(page).draw(c);
     }
 
     @Override
     public boolean onTap(float x, float y) {
         refreshOnlineRows();
-        return list.onTap(x, y);
+        if (page != Page.ROOT && x < BACK_W && y >= BACK_TOP && y < BACK_BOTTOM) {
+            show(Page.ROOT);
+            return true;
+        }
+        return lists.get(page).onTap(x, y);
     }
 
     @Override
     public boolean onScroll(float x, float y, float amount) {
         refreshOnlineRows();
-        return list.onScroll(x, y, amount);
+        return lists.get(page).onScroll(x, y, amount);
     }
 
     private interface RowPaint { void paint(Canvas c, Row row); }
 
     private interface RowTap { boolean tap(Row row, float x, float y); }
 
-    private static final class Row extends Widget {
+    private final class Row extends Widget {
         final String key;
         final String field;
+        final Page page = building;
         private final RowPaint paint;
         private final RowTap tap;
+        boolean caption, apart, roundTop, roundBottom;
 
         Row(String key, String field, float height, RowPaint paint, RowTap tap) {
             this.key = key;
@@ -733,10 +976,28 @@ public final class SettingsApp implements App {
             this.tap = tap;
         }
 
+        Row apart() {
+            apart = true;
+            if (h == ROW_H) h += GAP;
+            return this;
+        }
+
         @Override
         public void draw(Canvas c) {
+            float fullY = y, fullH = h;
+            if (apart) {
+                y += GAP;
+                h -= GAP;
+            }
+            if (!caption) {
+                c.fillRoundRect(CARD_X, y, CARD_W, h, CARD_R, CARD);
+                if (!roundTop) c.fillRect(CARD_X, y, CARD_W, Math.min(CARD_R, h), CARD);
+                if (!roundBottom) c.fillRect(CARD_X, y + h - Math.min(CARD_R, h), CARD_W, Math.min(CARD_R, h), CARD);
+            }
             paint.paint(c, this);
-            c.fillRect(PAD, y + h - 1, w - PAD, 1, SEPARATOR);
+            if (!caption && !roundBottom) c.fillRect(PAD, y + h - 1, CARD_X + CARD_W - PAD, 1, SEPARATOR);
+            y = fullY;
+            h = fullH;
         }
 
         @Override

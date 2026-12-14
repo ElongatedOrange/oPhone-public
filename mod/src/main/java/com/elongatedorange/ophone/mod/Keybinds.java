@@ -11,7 +11,6 @@ import net.minecraft.resources.Identifier;
 public final class Keybinds {
     private static KeyMapping raise;
     private static KeyMapping focus;
-    private static KeyMapping testNotification;
 
     private Keybinds() {}
 
@@ -22,22 +21,18 @@ public final class Keybinds {
                 new KeyMapping("key.ophone.raise", InputConstants.KEY_R, category));
         focus = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.ophone.focus", InputConstants.KEY_Z, category));
-        testNotification = KeyMappingHelper.registerKeyMapping(
-                new KeyMapping("key.ophone.test_notification", InputConstants.UNKNOWN.getValue(), category));
     }
 
     public static KeyMapping raise() { return raise; }
 
     public static KeyMapping focus() { return focus; }
 
-    public static KeyMapping testNotification() { return testNotification; }
-
     public static boolean isPhoneKey(InputConstants.Key key) {
-        return Compat.matches(raise, key) || Compat.matches(focus, key) || Compat.matches(testNotification, key);
+        return Compat.matches(raise, key) || Compat.matches(focus, key);
     }
 
     public static boolean isPhoneMapping(KeyMapping mapping) {
-        return mapping != null && (mapping == raise || mapping == focus || mapping == testNotification);
+        return mapping != null && (mapping == raise || mapping == focus);
     }
 
     static List<String> defaultClashes(KeyMapping[] all) {

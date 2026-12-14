@@ -1,5 +1,6 @@
 package com.elongatedorange.ophone.core.apps;
 
+import com.elongatedorange.ophone.core.data.Clip;
 import com.elongatedorange.ophone.core.data.Photo;
 import com.elongatedorange.ophone.core.data.Settings;
 import com.elongatedorange.ophone.core.online.Online;
@@ -13,6 +14,7 @@ import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.protocol.S2C;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -38,7 +40,20 @@ public final class PhotosApp implements App {
     private final Clock clock;
     private final Consumer<UUID> openThread;
     private PhoneContext ctx;
+    record Item(Photo photo, Clip clip) {
+        String id() { return clip != null ? clip.id() : photo.id(); }
+
+        long takenAtMillis() { return clip != null ? clip.takenAtMillis() : photo.takenAtMillis(); }
+    }
+
+    static final float BAR_Y = VIEW_Y + VIEW_H + 5, BAR_H = 3;
+    private static final int MILLIS_PER_TICK = 50;
+
     private List<Photo> photos = List.of();
+    private List<Item> items = List.of();
+    private Clip viewingClip;
+    private boolean playing;
+    private int playTicks;
     private float scroll;
     private Photo viewing;
     private boolean picking;
@@ -58,6 +73,11 @@ public final class PhotosApp implements App {
         this.openThread = openThread;
     }
 
+    @Override
+    public int screenDepth() {
+        return viewing == null && viewingClip == null ? 0 : 1;
+    }
+
     @Override public String id() { return ID; }
 
     @Override public String title() { return "Photos"; }
@@ -68,6 +88,7 @@ public final class PhotosApp implements App {
     public void onOpen(PhoneContext ctx) {
         this.ctx = ctx;
         viewing = null;
+        viewingClip = null;
         picking = false;
         scroll = 0;
         refresh();
@@ -80,10 +101,17 @@ public final class PhotosApp implements App {
 
     private void refresh() {
         photos = ctx.photos().list();
+        List<Clip> clips = ctx.clips().list();
+        List<Item> merged = new ArrayList<>();
+        for (Photo p : photos) merged.add(new Item(p, null));
+        for (Clip clip : clips) merged.add(new Item(null, clip));
+        merged.sort((a, b) -> Long.compare(b.takenAtMillis(), a.takenAtMillis()));
+        items = merged;
         if (viewing != null && !photos.contains(viewing)) {
             viewing = null;
             picking = false;
         }
+        if (viewingClip != null && !clips.contains(viewingClip)) viewingClip = null;
         clampScroll();
     }
 
@@ -93,6 +121,8 @@ public final class PhotosApp implements App {
         syncPicker();
         if (picking) {
             drawPicker(c);
+        } else if (viewingClip != null) {
+            drawClip(c, viewingClip, partialTick);
         } else if (viewing != null) {
             drawViewer(c, viewing);
         } else {
@@ -102,18 +132,52 @@ public final class PhotosApp implements App {
 
     private void drawGrid(Canvas c) {
         c.text("Photos", 20, 54, 30, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
-        if (photos.isEmpty()) {
+        if (items.isEmpty()) {
             c.text("No photos yet", Theme.SCREEN_W / 2f, 360, 17, FontWeight.REGULAR, Theme.TEXT_DIM, Align.CENTER);
             return;
         }
         c.pushClip(0, GRID_Y, Theme.SCREEN_W, GRID_BOTTOM - GRID_Y);
-        for (int i = 0; i < photos.size(); i++) {
+        for (int i = 0; i < items.size(); i++) {
             float x = cellX(i), y = cellY(i);
             if (y + CELL_H > GRID_Y && y < GRID_BOTTOM) {
-                c.image(new ImageRef.Photo(photos.get(i).id()), x, y, CELL_W, CELL_H, CELL_RADIUS);
+                Item item = items.get(i);
+                c.image(new ImageRef.Photo(item.id()), x, y, CELL_W, CELL_H, CELL_RADIUS);
+                if (item.clip() != null) {
+                    c.fillRoundRect(x + CELL_W - 46, y + CELL_H - 26, 40, 20, 10, 0x99000000);
+                    c.text(item.clip().length(), x + CELL_W - 26, y + CELL_H - 22, 12, FontWeight.SEMIBOLD,
+                            Theme.TEXT, Align.CENTER);
+                }
             }
         }
         c.popClip();
+    }
+
+    private long playedMillis(float partialTick) {
+        return (long) ((playTicks + (playing ? partialTick : 0f)) * MILLIS_PER_TICK);
+    }
+
+    private void drawClip(Canvas c, Clip clip, float partialTick) {
+        long at = playedMillis(partialTick);
+        c.image(new ImageRef.Clip(clip.id(), clip.frameAt(at)), VIEW_X, VIEW_Y, VIEW_W, VIEW_H, 0);
+        float done = clip.durationMillis() <= 0 ? 0f
+                : Math.floorMod(at, clip.durationMillis()) / (float) clip.durationMillis();
+        c.fillRoundRect(VIEW_X, BAR_Y, VIEW_W, BAR_H, BAR_H / 2, Theme.SURFACE);
+        c.fillRoundRect(VIEW_X, BAR_Y, Math.max(BAR_H, VIEW_W * done), BAR_H, BAR_H / 2, Theme.TEXT);
+        if (!playing) {
+            float cx = VIEW_X + VIEW_W / 2, cy = VIEW_Y + VIEW_H / 2;
+            c.fillRoundRect(cx - 34, cy - 34, 68, 68, 34, 0x99000000);
+            for (int i = 0; i < 12; i++) {
+                float h = 28f * (12 - i) / 12f;
+                c.fillRect(cx - 9 + i * 2, cy - h / 2, 2, h, Theme.TEXT);
+            }
+        }
+        button(c, LEFT_X, ROW1_Y, HALF_W, "Delete", Theme.DANGER);
+        button(c, RIGHT_X, ROW1_Y, HALF_W, clip.length() + " video", Theme.TEXT_DIM);
+    }
+
+    @Override
+    public void tick() {
+        if (viewingClip != null && playing) playTicks++;
     }
 
     private void drawViewer(Canvas c, Photo p) {
@@ -186,7 +250,7 @@ public final class PhotosApp implements App {
     }
 
     private float maxScroll() {
-        int rows = (photos.size() + COLUMNS - 1) / COLUMNS;
+        int rows = (items.size() + COLUMNS - 1) / COLUMNS;
         float content = rows == 0 ? 0 : rows * CELL_H + (rows - 1) * GAP;
         return Math.max(0, content - (GRID_BOTTOM - GRID_Y));
     }
@@ -203,7 +267,7 @@ public final class PhotosApp implements App {
             pickerScroll = Math.max(0, Math.min(pickerMaxScroll(rows), pickerScroll - amount));
             return true;
         }
-        if (viewing != null) return false;
+        if (viewing != null || viewingClip != null) return false;
         scroll -= amount;
         clampScroll();
         return true;
@@ -213,17 +277,40 @@ public final class PhotosApp implements App {
     public boolean onTap(float x, float y) {
         syncPicker();
         if (picking) return tapPicker(x, y);
+        if (viewingClip != null) return tapClip(x, y);
         return viewing != null ? tapViewer(x, y) : tapGrid(x, y);
     }
 
     private boolean tapGrid(float x, float y) {
         if (y < GRID_Y || y >= GRID_BOTTOM) return false;
-        for (int i = 0; i < photos.size(); i++) {
+        for (int i = 0; i < items.size(); i++) {
             float cx = cellX(i), cy = cellY(i);
             if (x >= cx && x < cx + CELL_W && y >= cy && y < cy + CELL_H) {
-                viewing = photos.get(i);
+                Item item = items.get(i);
+                if (item.clip() != null) {
+                    viewingClip = item.clip();
+                    playing = true;
+                    playTicks = 0;
+                } else {
+                    viewing = item.photo();
+                }
                 return true;
             }
+        }
+        return false;
+    }
+
+    private boolean tapClip(float x, float y) {
+        if (inside(x, y, LEFT_X, ROW1_Y, HALF_W)) {
+            Clip gone = viewingClip;
+            viewingClip = null;
+            ctx.clips().delete(gone.id());
+            refresh();
+            return true;
+        }
+        if (x >= VIEW_X && x < VIEW_X + VIEW_W && y >= VIEW_Y && y < VIEW_Y + VIEW_H) {
+            playing = !playing;
+            return true;
         }
         return false;
     }
@@ -270,6 +357,10 @@ public final class PhotosApp implements App {
     public boolean onBack() {
         if (picking) {
             picking = false;
+            return true;
+        }
+        if (viewingClip != null) {
+            viewingClip = null;
             return true;
         }
         if (viewing != null) {

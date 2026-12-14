@@ -56,6 +56,8 @@ public final class RtcMediaEngine implements MediaEngine {
     private volatile String speakerId;
     private volatile float volume = 1f;
     private volatile boolean micMuted;
+    private volatile boolean deafened;
+    private volatile java.util.Set<UUID> silenced = java.util.Set.of();
     private volatile List<AudioDevice> microphones = List.of();
     private volatile List<AudioDevice> speakers = List.of();
     private volatile boolean closed;
@@ -170,7 +172,21 @@ public final class RtcMediaEngine implements MediaEngine {
             return;
         }
         volume = Float.isNaN(zeroToOne) ? 0f : Math.clamp(zeroToOne, 0f, 1f);
-        post(() -> links.forEach(l -> l.applyVolume(volume)));
+        post(() -> links.forEach(l -> l.applyVolume(volumeFor(l.peer()))));
+    }
+
+    @Override
+    public void setSilenced(boolean everyone, java.util.Set<UUID> peers) {
+        if (!usable()) {
+            return;
+        }
+        deafened = everyone;
+        silenced = java.util.Set.copyOf(peers);
+        post(() -> links.forEach(l -> l.applyVolume(volumeFor(l.peer()))));
+    }
+
+    float volumeFor(UUID peer) {
+        return deafened || silenced.contains(peer) ? 0f : volume;
     }
 
     @Override

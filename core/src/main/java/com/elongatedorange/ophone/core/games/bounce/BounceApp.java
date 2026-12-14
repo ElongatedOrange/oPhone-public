@@ -10,6 +10,7 @@ import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FigurePose;
 import com.elongatedorange.ophone.core.ui.FontWeight;
+import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.protocol.Game;
 import java.util.Collections;
@@ -235,42 +236,35 @@ public final class BounceApp extends GameShell<BounceGame> {
         else if (left + w > W) shape(c, b.kind(), left - W, row, w);
     }
 
+    static final ImageRef SLIME_TEX = ImageRef.Vanilla.block("slime_block");
+    static final ImageRef HONEY_TEX = ImageRef.Vanilla.block("honey_block_top");
+    static final ImageRef ICE_TEX = ImageRef.Vanilla.block("packed_ice");
+    static final ImageRef MOVING_TEX = ImageRef.Vanilla.block("prismarine_bricks");
+    static final ImageRef PAD_TEX = ImageRef.Vanilla.block("piston_top_sticky");
+
+    private static void strip(Canvas c, ImageRef ref, float left, float top, float w, float h) {
+        c.pushClip(left, top, w, h);
+        for (float x = left; x < left + w; x += h) c.image(ref, x, top, h, h, 0);
+        c.popClip();
+    }
+
     private static void shape(Canvas c, Kind kind, float left, float top, float w) {
         float mid = left + w / 2;
         switch (kind) {
-            case SLIME -> {
-                c.fillRoundRect(left, top, w, BLOCK_H, 7, SLIME);
-                c.fillRoundRect(left + 6, top + 6, w - 12, 6, 3, SLIME_CORE);
-                c.fillRoundRect(left + 6, top + 2, w * 0.4f, 2, 1, SLIME_LIGHT);
-            }
+            case SLIME -> strip(c, SLIME_TEX, left, top, w, BLOCK_H);
             case HONEY -> {
                 c.fillRoundRect(left + w * 0.14f, top + 6, 8, 16, 4, HONEY_DRIP);
                 c.fillRoundRect(left + w * 0.5f, top + 6, 9, 22, 4.5f, HONEY_DRIP);
                 c.fillRoundRect(left + w * 0.76f, top + 6, 7, 13, 3.5f, HONEY_DRIP);
-                c.fillRoundRect(left, top, w, 12, 6, HONEY);
-                c.fillRoundRect(left + 6, top + 2, w - 12, 2, 1, HONEY_LIGHT);
+                strip(c, HONEY_TEX, left, top, w, BLOCK_H);
             }
-            case ICE -> {
-                c.fillRoundRect(left, top, w, BLOCK_H, 2, ICE);
-                c.fillRect(left, top + BLOCK_H - 3, w, 3, ICE_DARK);
-                c.fillRect(left + 4, top + 3, w * 0.28f, 4, ICE_LIGHT);
-                c.fillRect(left + w * 0.6f, top + 7, w * 0.26f, 3, ICE_LIGHT);
-                c.fillRect(left + w * 0.44f, top, 2, 9, ICE_DARK);
-                c.fillRect(left + w * 0.44f - 5, top + 7, 7, 2, ICE_DARK);
-            }
-            case MOVING -> {
-                c.fillRoundRect(left, top, w, BLOCK_H, 8, MOVING);
-                c.fillRoundRect(left + 16, top + 5, w - 32, 6, 3, MOVING_CORE);
-                c.fillRoundRect(left + 5, top + 5, 6, 6, 3, MOVING_LIGHT);
-                c.fillRoundRect(left + w - 11, top + 5, 6, 6, 3, MOVING_LIGHT);
-            }
+            case ICE -> strip(c, ICE_TEX, left, top, w, BLOCK_H);
+            case MOVING -> strip(c, MOVING_TEX, left, top, w, BLOCK_H);
             case LAUNCH -> {
                 c.fillRoundRect(left - 5, top - 5, w + 10, BLOCK_H + 12, 11, 0x30FF5C8A);
-                c.fillRoundRect(left + 4, top + 5, w - 8, BLOCK_H - 3, 4, PAD_BASE);
-                c.fillRoundRect(left, top, w, 7, 3.5f, PAD);
-                c.fillRect(mid - 2, top + 9, 4, 2, PAD_LIGHT);
-                c.fillRect(mid - 5, top + 11, 10, 2, PAD_LIGHT);
-                c.fillRect(mid - 8, top + 13, 16, 2, PAD_LIGHT);
+                strip(c, PAD_TEX, left, top, w, BLOCK_H);
+                c.fillRect(mid - 2, top - 6, 4, 2, PAD_LIGHT);
+                c.fillRect(mid - 5, top - 4, 10, 2, PAD_LIGHT);
             }
         }
     }

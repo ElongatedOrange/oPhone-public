@@ -8,6 +8,7 @@ import com.elongatedorange.ophone.core.games.slice.SliceGame.Thing;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FontWeight;
+import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.protocol.Game;
 import java.util.ArrayList;
@@ -423,67 +424,29 @@ public final class SliceApp extends GameShell<SliceGame> {
         };
     }
 
+    private static final ImageRef.Vanilla TNT_TEX = ImageRef.Vanilla.block("tnt_side");
+
+    private static ImageRef.Vanilla sprite(Kind kind) {
+        return ImageRef.Vanilla.item(switch (kind) {
+            case BONE -> "bone";
+            case STRING -> "string";
+            case GUNPOWDER -> "gunpowder";
+            case SLIME_BALL -> "slime_ball";
+            case ENDER_PEARL -> "ender_pearl";
+            case FEATHER -> "feather";
+            case TNT -> "gunpowder";
+        });
+    }
+
     private void drawThing(Canvas c, Kind kind, float x, float y, float angle, float time) {
         frame(x, y, kind == Kind.TNT ? 0 : angle);
         zoom = THING_ZOOM;
-        switch (kind) {
-            case BONE -> {
-                bar(c, -13, 1.5f, 13, 1.5f, 8, BONE_SHADE);
-                for (int sx = -1; sx <= 1; sx += 2) {
-                    dot(c, sx * 15, -5, 6.5f, BONE);
-                    dot(c, sx * 15, 5, 6.5f, BONE_SHADE);
-                    dot(c, sx * 15, 4, 5.5f, BONE);
-                }
-                bar(c, -14, 0, 14, 0, 7.5f, BONE);
-            }
-            case STRING -> {
-                float[] zig = {-19, -7, -10, 8, -1, -7, 8, 8, 18, -7};
-                for (int pass = 0; pass < 2; pass++) {
-                    float lift = pass == 0 ? 1.6f : 0, w = pass == 0 ? 5 : 4;
-                    int argb = pass == 0 ? STRING_SHADE : STRING;
-                    for (int i = 0; i + 3 < zig.length; i += 2) {
-                        bar(c, zig[i], zig[i + 1] + lift, zig[i + 2], zig[i + 3] + lift, w, argb);
-                    }
-                    for (int i = 0; i < zig.length; i += 2) dot(c, zig[i], zig[i + 1] + lift, w / 2, argb);
-                }
-                dot(c, -19, -7, 3.6f, STRING);
-                dot(c, 18, -7, 3.6f, STRING);
-            }
-            case GUNPOWDER -> {
-                dot(c, -9, 6, 10, POWDER_DARK);
-                dot(c, 9, 7, 10, POWDER_DARK);
-                dot(c, 0, -5, 11, POWDER_DARK);
-                dot(c, -9, 4, 8.5f, POWDER);
-                dot(c, 9, 5, 8.5f, POWDER);
-                dot(c, 0, -7, 9.5f, POWDER);
-                dot(c, -17, 12, 4, POWDER);
-                dot(c, 17, 1, 3.5f, POWDER);
-                dot(c, -4, -10, 2.2f, POWDER_FLECK);
-                dot(c, 5, -4, 1.8f, POWDER_FLECK);
-                dot(c, -10, 3, 2, POWDER_FLECK);
-                dot(c, 10, 6, 2.2f, POWDER_FLECK);
-            }
-            case SLIME_BALL -> {
-                dot(c, 0, 0, 20, SLIME_RIM);
-                dot(c, -1, -1.5f, 16.5f, SLIME);
-                dot(c, -7, -8, 5, SLIME_SHINE);
-                dot(c, 7, 8, 2.5f, SLIME_RIM);
-            }
-            case ENDER_PEARL -> {
-                dot(c, 0, 0, 20, PEARL_RIM);
-                dot(c, 0, 0, 16, PEARL);
-                dot(c, 2, 2, 8.5f, PEARL_EYE);
-                dot(c, 2, 2, 4, PEARL);
-                dot(c, -8, -9, 4, PEARL_SHINE);
-            }
-            case FEATHER -> {
-                shape(c, FEATHER_SHADE, -19, 9, -9, -7, 7, -12, 21, -6, 12, 6, -5, 11);
-                shape(c, FEATHER, -19, 9, -9, -7, 7, -12, 21, -6, 6, 1, -8, 6);
-                bar(c, -23, 11, 17, -5, 2.2f, QUILL);
-                bar(c, -2, 3.5f, 3, 9.5f, 2, SKY_LOW);
-            }
-            case TNT -> drawTnt(c, time);
+        if (kind == Kind.TNT) {
+            drawTnt(c, time);
+            return;
         }
+        float size = 44 * zoom;
+        c.image(sprite(kind).tinted(see(0xFFFFFFFF)).turned(angle), ox - size / 2, oy - size / 2, size, size, 0);
     }
 
     private void drawTnt(Canvas c, float time) {
@@ -495,12 +458,7 @@ public final class SliceApp extends GameShell<SliceGame> {
         dot(c, 0, 0, 31 + 3 * beat, TNT_GLOW);
         alpha = kept;
         float s = (21 + beat) * zoom, r = 7 * zoom, band = 7 * zoom;
-        c.fillRoundRect(ox - s, oy - s, 2 * s, 2 * s, r, see(TNT_DARK));
-        c.fillRoundRect(ox - s, oy - s, 2 * s, 2 * s - 6, r, see(TNT_RED));
-        c.fillRect(ox - s, oy - band, 2 * s, 2 * band, see(TNT_BAND));
-        for (int i = -1; i <= 1; i++) {
-            shape(c, GOLD, i * 14 - 4, -7, i * 14 + 2, -7, i * 14 + 6, 7, i * 14, 7);
-        }
+        c.image(TNT_TEX.tinted(see(0xFFFFFFFF)), ox - s, oy - s, 2 * s, 2 * s, 3);
         float top = -(21 + beat);
         bar(c, 6, top + 1, 12, top - 9, 3.2f, FUSE);
         float flick = 0.5f + 0.5f * (float) Math.sin(time * 2.3f);

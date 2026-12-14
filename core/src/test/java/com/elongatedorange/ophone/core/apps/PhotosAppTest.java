@@ -13,6 +13,7 @@ import com.elongatedorange.ophone.protocol.S2C;
 import com.elongatedorange.ophone.core.testing.FakePhoneContext;
 import com.elongatedorange.ophone.core.testing.RecordingCanvas;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.time.Clock;
@@ -269,5 +270,54 @@ class PhotosAppTest {
         app.onOpen(ctx);
 
         assertTrue(draw().contains(cell(p, 8f, 100f)));
+    }
+
+    private com.elongatedorange.ophone.core.data.Clip withClip(long takenAt) throws IOException {
+        com.elongatedorange.ophone.core.data.ClipIndex clips = ctx.clips();
+        String id = clips.newId();
+        Files.write(clips.fileFor(id), new byte[] {1});
+        Files.write(clips.posterFor(id), PNG);
+        com.elongatedorange.ophone.core.data.Clip clip = new com.elongatedorange.ophone.core.data.Clip(
+                id, id + ".avi", takenAt, false, 2000, 40, 360, 640);
+        clips.add(clip);
+        return clip;
+    }
+
+    @Test void videosSitInTheGridWithTheirLengthAndPlayWhenOpened() throws IOException {
+        com.elongatedorange.ophone.core.data.Clip clip = withClip(Long.MAX_VALUE);
+        withPhotos(1);
+
+        List<String> grid = draw();
+        assertTrue(grid.contains("image(Photo[id=" + clip.id() + "], 8.0, 100.0, 112.0, 199.0, 6.0)"), grid.toString());
+        assertTrue(grid.stream().anyMatch(s -> s.startsWith("text(0:02, ")));
+
+        tapCell(0);
+        assertEquals(1, app.screenDepth());
+        assertTrue(draw().contains("image(Clip[id=" + clip.id() + ", frame=0], 30.0, 56.0, 300.0, 533.0, 0.0)"));
+        for (int i = 0; i < 20; i++) app.tick();
+        assertTrue(draw().contains("image(Clip[id=" + clip.id() + ", frame=20], 30.0, 56.0, 300.0, 533.0, 0.0)"));
+
+        assertTrue(app.onTap(180, 300));
+        for (int i = 0; i < 10; i++) app.tick();
+        assertTrue(draw().contains("image(Clip[id=" + clip.id() + ", frame=20], 30.0, 56.0, 300.0, 533.0, 0.0)"),
+                "a tap pauses it");
+        assertTrue(app.onTap(180, 300));
+        for (int i = 0; i < 20; i++) app.tick();
+        assertTrue(draw().contains("image(Clip[id=" + clip.id() + ", frame=0], 30.0, 56.0, 300.0, 533.0, 0.0)"),
+                "and it loops");
+
+        assertTrue(app.onBack());
+        assertEquals(0, app.screenDepth());
+    }
+
+    @Test void deletingAVideoRemovesItFromTheGrid() throws IOException {
+        com.elongatedorange.ophone.core.data.Clip clip = withClip(Long.MAX_VALUE);
+        withPhotos(1);
+        tapCell(0);
+        assertTrue(app.onTap(PhotosApp.DELETE_X, PhotosApp.DELETE_Y));
+        assertTrue(ctx.clips().list().isEmpty());
+        assertEquals(0, app.screenDepth());
+        assertFalse(draw().stream().anyMatch(s -> s.contains(clip.id())));
+        assertEquals(1, draw().stream().filter(s -> s.startsWith("image(Photo")).count());
     }
 }

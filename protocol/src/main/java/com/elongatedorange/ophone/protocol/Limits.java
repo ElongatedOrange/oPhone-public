@@ -37,5 +37,16 @@ public final class Limits {
     public static final int BOARD_ROWS_MAX = 50;
     public static final int SCORE_SECONDS_MAX = 21_600;
 
+    public static final int VIDEO_MAX_BYTES = 3_145_728;
+    public static final int BLOB_CHUNK_BYTES = 180_000;
+    public static final int BLOB_CHUNK_CHARS_MAX = 240_000;
+    public static final int BLOB_PARTS_MAX = 32;
+    public static final int BLOB_ID_MAX = 64;
+    public static final int GROUP_MEMBERS_MAX = 16;
+    public static final int GROUPS_MAX = 30;
+    public static final int GROUP_TITLE_MAX = 32;
+    public static final int QUEUED_VIDEOS_MAX = 8;
+    public static final String GROUPS_SINCE = "0.8.0";
+
     private Limits() {}
 }

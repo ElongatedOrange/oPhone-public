@@ -7,6 +7,7 @@ import com.elongatedorange.ophone.core.input.GameInput;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FontWeight;
+import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.protocol.Game;
 import java.util.Arrays;
@@ -41,6 +42,12 @@ public final class BurrowApp extends GameShell<BurrowGame> {
     private static final int INFESTED = 0xFFB58CFF, PIP_OFF = 0xFF3A3A3C;
     private static final int[] CRUMB = {0xFFF2B84B, 0xFF4FD1C5, 0xFFFF7A90, 0xFF7C9BFF};
     private static final int WON = 0xFFF2D27A;
+    private static final ImageRef STONE_TEX = ImageRef.Vanilla.block("stone");
+    private static final ImageRef STONE_ALT_TEX = ImageRef.Vanilla.block("andesite");
+    private static final ImageRef TUNNEL_TEX = ImageRef.Vanilla.block("deepslate").tinted(0xFF4A4A4A);
+    private static final ImageRef BLOCK_TEX = ImageRef.Vanilla.block("cracked_stone_bricks");
+    private static final ImageRef[] CRUMB_TEX = {ImageRef.Vanilla.item("bread"), ImageRef.Vanilla.item("cookie"),
+            ImageRef.Vanilla.item("apple"), ImageRef.Vanilla.item("melon_slice")};
 
     private static final int POP_TICKS = 10, BLOCK_POP_TICKS = 6;
     private static final int DEV_STEER_TICKS = 130;
@@ -252,14 +259,10 @@ public final class BurrowApp extends GameShell<BurrowGame> {
                 float px = FIELD_X + x * CELL, py = FIELD_Y + y * CELL;
                 int h = hash(x, y);
                 if (tunnel[y * BurrowGame.COLS + x] && !game.blockAt(x, y)) {
-                    c.fillRect(px, py, CELL, CELL, TUNNEL);
-                    if (h % 3 == 0) c.fillRect(px + 4 + h % 13, py + 5 + (h >> 4) % 12, 2, 2, TUNNEL_GRIT);
+                    c.image(TUNNEL_TEX, px, py, CELL, CELL, 0);
                     continue;
                 }
-                c.fillRect(px, py, CELL, CELL, STONE_SEAM);
-                c.fillRect(px + 0.5f, py + 0.5f, CELL - 1, CELL - 1, STONE[h % STONE.length]);
-                if ((h >> 3) % 3 == 0) c.fillRect(px + 3 + (h >> 5) % 14, py + 3 + (h >> 9) % 14, 3, 2, STONE_FLECK);
-                if ((h >> 7) % 4 == 0) c.fillRect(px + 2 + (h >> 11) % 10, py + 6 + (h >> 14) % 12, 8, 1, STONE_SEAM);
+                c.image(h % 7 == 0 ? STONE_ALT_TEX : STONE_TEX, px, py, CELL, CELL, 0);
                 if (game.blockAt(x, y)) drawBlock(c, game, x, y, px, py);
             }
         }
@@ -271,13 +274,8 @@ public final class BurrowApp extends GameShell<BurrowGame> {
             grow = 1f - 0.5f * blockTicks / BLOCK_POP_TICKS;
         }
         float s = (CELL - 2) * grow, bx = px + (CELL - s) / 2, by = py + (CELL - s) / 2;
-        c.fillRoundRect(bx, by, s, s, 4, BLOCK_SIDE);
-        c.fillRoundRect(bx + 1.5f, by + 1, s - 3, s - 4.5f, 3, BLOCK_TOP);
-        c.fillRect(bx + s * 0.22f, by + s * 0.30f, s * 0.34f, 1.5f, BLOCK_CRACK);
-        c.fillRect(bx + s * 0.50f, by + s * 0.30f, 1.5f, s * 0.26f, BLOCK_CRACK);
-        c.fillRect(bx + s * 0.50f, by + s * 0.54f, s * 0.28f, 1.5f, BLOCK_CRACK);
-        c.fillRoundRect(bx + s * 0.26f, by + s * 0.60f, 3, 3, 1.5f, INFESTED);
-        c.fillRoundRect(bx + s * 0.62f, by + s * 0.16f, 3, 3, 1.5f, INFESTED);
+        c.fillRoundRect(bx, by, s, s, 2, BLOCK_SIDE);
+        c.image(BLOCK_TEX, bx + 1, by + 1, s - 2, s - 2, 1);
     }
 
     private static void drawCrumb(Canvas c, BurrowGame game, float time) {
@@ -286,9 +284,8 @@ public final class BurrowApp extends GameShell<BurrowGame> {
         float breath = 0.5f + 0.5f * (float) Math.sin(time * 0.3f);
         float glow = 18 + 4 * breath;
         c.fillRoundRect(cx - glow / 2, cy - glow / 2, glow, glow, glow / 2, alpha(color, 0.16f + 0.10f * breath));
-        c.fillRoundRect(cx - 6.5f, cy - 5.5f, 7, 7, 2, color);
-        c.fillRoundRect(cx + 0.5f, cy - 1.5f, 6, 6, 2, mix(color, 0xFFFFFFFF, 0.25f));
-        c.fillRoundRect(cx - 4.5f, cy + 1.5f, 5, 5, 1.5f, mix(color, 0xFF000000, 0.2f));
+        float food = 19 + breath;
+        c.image(CRUMB_TEX[game.crumbs() % CRUMB_TEX.length], cx - food / 2, cy - food / 2, food, food, 0);
     }
 
     private void drawSilverfish(Canvas c, BurrowGame game, float partialTick) {

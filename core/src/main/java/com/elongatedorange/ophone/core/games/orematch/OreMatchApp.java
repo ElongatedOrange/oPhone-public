@@ -234,18 +234,33 @@ public final class OreMatchApp extends GameShell<OreMatchGame> {
 
     private void drawClipped(Canvas c, Ore ore, float x, float y) {
         c.pushClip(BOARD_X, BOARD_Y, CELL * OreMatchGame.COLUMNS, CELL * OreMatchGame.ROWS);
-        c.image(texture(ore), x, y, TILE, TILE, TILE_RADIUS);
+        tile(c, ore, x, y, TILE, TILE_RADIUS);
         c.popClip();
     }
 
     private void tile(Canvas c, Ore ore, float cellX, float cellY, float scale) {
         float size = TILE * scale;
         float off = (CELL - size) / 2;
-        c.image(texture(ore), cellX + off, cellY + off, size, size, TILE_RADIUS * scale);
+        tile(c, ore, cellX + off, cellY + off, size, TILE_RADIUS * scale);
     }
 
-    private static ImageRef texture(Ore ore) {
-        return new ImageRef.Builtin("games/orematch/" + ore.name().toLowerCase(Locale.ROOT));
+    static final int TILE_BG = 0xFF26262C;
+
+    private static void tile(Canvas c, Ore ore, float x, float y, float size, float radius) {
+        c.fillRoundRect(x, y, size, size, radius, TILE_BG);
+        float inset = size * 0.1f;
+        c.image(texture(ore), x + inset, y + inset, size - 2 * inset, size - 2 * inset, 0);
+    }
+
+    static ImageRef texture(Ore ore) {
+        return ImageRef.Vanilla.item(switch (ore) {
+            case COAL -> "coal";
+            case IRON -> "raw_iron";
+            case COPPER -> "raw_copper";
+            case GOLD -> "raw_gold";
+            case REDSTONE -> "redstone";
+            case DIAMOND -> "diamond";
+        });
     }
 
     private static float cellX(int col) { return BOARD_X + col * CELL; }

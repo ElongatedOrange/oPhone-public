@@ -68,4 +68,10 @@ public class RecordingCanvas implements Canvas {
     @Override public void pushClip(float x, float y, float w, float h) { rec("pushClip", x, y, w, h); }
 
     @Override public void popClip() { rec("popClip"); }
+
+    @Override public void pushLayer(float dx, float dy, float scale, float alpha) {
+        rec("pushLayer", dx, dy, scale, alpha);
+    }
+
+    @Override public void popLayer() { rec("popLayer"); }
 }

@@ -124,6 +124,11 @@ public final class ContactsApp implements App {
                 this::sendReport), SEND_Y);
     }
 
+    @Override
+    public int screenDepth() {
+        return screen == Screen.LIST ? 0 : screen == Screen.REPORT ? 2 : 1;
+    }
+
     @Override public String id() { return ID; }
 
     @Override public String title() { return "Contacts"; }
@@ -292,9 +297,14 @@ public final class ContactsApp implements App {
                 rows.add(new Row(key, ROW_H,
                         (cv, r) -> {
                             name(cv, r, displayName(p.name()), connected() ? Theme.TEXT : Theme.TEXT_DIM);
-                            right(cv, r, "Pending", Theme.SCREEN_W - PAD, Theme.TEXT_DIM);
+                            right(cv, r, "Pending", Theme.SCREEN_W - PAD - CANCEL_W, Theme.TEXT_DIM);
+                            right(cv, r, CANCEL, Theme.SCREEN_W - PAD, connected() ? Theme.DANGER : Theme.TEXT_DIM);
                         },
-                        (r, x, y) -> false));
+                        (r, x, y) -> {
+                            if (x < Theme.SCREEN_W - PAD - CANCEL_W + 8 || !connected()) return false;
+                            online().contacts().cancel(p.name());
+                            return true;
+                        }));
             }
         }
         listRows.clear();
@@ -601,6 +611,9 @@ public final class ContactsApp implements App {
     }
 
     private interface RowPaint { void paint(Canvas c, Row row); }
+
+    static final String CANCEL = "Cancel";
+    static final float CANCEL_W = 72;
 
     private interface RowTap { boolean tap(Row row, float x, float y); }
 

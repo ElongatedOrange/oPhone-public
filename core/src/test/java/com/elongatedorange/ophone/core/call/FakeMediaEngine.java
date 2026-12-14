@@ -14,6 +14,14 @@ public final class FakeMediaEngine implements MediaEngine {
     public final List<String> calls = new ArrayList<>();
     public final List<FakeLink> links = new ArrayList<>();
     public boolean micMuted;
+    public boolean deafened;
+    public java.util.Set<UUID> silenced = java.util.Set.of();
+
+    @Override
+    public void setSilenced(boolean everyone, java.util.Set<UUID> peers) {
+        deafened = everyone;
+        silenced = peers;
+    }
     public VideoPreset camera;
     public final List<VideoPreset> cameraHistory = new ArrayList<>();
     public boolean closed;

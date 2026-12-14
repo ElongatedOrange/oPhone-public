@@ -32,6 +32,12 @@ class CodecTest {
             Map.entry(C2S.Unblock.class, new C2S.Unblock(6, U1)),
             Map.entry(C2S.Send.class, new C2S.Send(U1, "c1", "hi \u00e9\u4e2d \"q\"", "AAEC", null)),
             Map.entry(C2S.Ack.class, new C2S.Ack("s1")),
+            Map.entry(C2S.BlobPart.class, new C2S.BlobPart("b-1", 0, 2, "AAEC")),
+            Map.entry(C2S.ContactCancel.class, new C2S.ContactCancel(7, "Alex")),
+            Map.entry(C2S.GroupCreate.class, new C2S.GroupCreate(8, "Miners", List.of(U1))),
+            Map.entry(C2S.GroupAdd.class, new C2S.GroupAdd(9, U1, U1)),
+            Map.entry(C2S.GroupLeave.class, new C2S.GroupLeave(10, U1)),
+            Map.entry(C2S.GroupRename.class, new C2S.GroupRename(11, U1, "Builders")),
             Map.entry(C2S.Report.class, new C2S.Report(7, U1, "spam",
                     List.of(new C2S.ReportedMessage(U1, 1234567890123L, "bad", true),
                             new C2S.ReportedMessage(U1, 5L, "worse", false)))),
@@ -50,6 +56,10 @@ class CodecTest {
             Map.entry(S2C.Sent.class, new S2C.Sent("c1", "s1", 99L)),
             Map.entry(S2C.SendFailed.class, new S2C.SendFailed("c1", ErrorCode.NOT_CONTACT)),
             Map.entry(S2C.Message.class, new S2C.Message("s1", U1, 100L, "hello", "AAEC", null)),
+            Map.entry(S2C.BlobPart.class, new S2C.BlobPart("s1", 1, 2, "AAEC")),
+            Map.entry(S2C.Groups.class, new S2C.Groups(List.of(new S2C.Group(U1, "Miners", U1,
+                    List.of(new S2C.GroupMember(U1, "Steve")))))),
+            Map.entry(S2C.GroupMade.class, new S2C.GroupMade(8, U1)),
             Map.entry(S2C.Peers.class, new S2C.Peers(ROOM, List.of(PEER))),
             Map.entry(S2C.PeerUpdate.class, new S2C.PeerUpdate(ROOM, PEER)),
             Map.entry(S2C.Closing.class, new S2C.Closing(S2C.Closing.Reason.REPLACED)),
@@ -309,5 +319,25 @@ class CodecTest {
                 AppCategory.OTHER, 3))).replace(",\"mainHand\":false", "");
         assertFalse(withoutHand.contains("mainHand"), withoutHand);
         assertFalse(((S2C.PeerUpdate) Codec.decodeS2C(withoutHand)).peer().mainHand());
+    }
+
+    @Test
+    void groupAndVideoFieldsAreOptionalBothWays() throws Exception {
+        C2S.Send grouped = new C2S.Send(U1, "c", "hi", null, null, U1, null);
+        assertEquals(grouped, Codec.decodeC2S(Codec.encode(grouped)));
+        C2S.Send video = new C2S.Send(U1, "c", null, null, null, null, "blob-1");
+        assertEquals(video, Codec.decodeC2S(Codec.encode(video)));
+        assertEquals(new C2S.Send(U1, "c", "hi", null, null),
+                Codec.decodeC2S("{\"t\":\"send\",\"to\":\"" + U1 + "\",\"clientMsgId\":\"c\",\"text\":\"hi\"}"));
+        S2C.Message message = new S2C.Message("s", U1, 1L, null, null, null, U1, "1");
+        assertEquals(message, Codec.decodeS2C(Codec.encode(message)));
+        assertThrows(ProtocolException.class, () -> Codec.decodeC2S(Codec.encode(new C2S.BlobPart("b", 2, 2, "AA"))));
+        assertThrows(ProtocolException.class, () -> Codec.decodeC2S(Codec.encode(new C2S.BlobPart("b b", 0, 1, "AA"))));
+        assertThrows(ProtocolException.class,
+                () -> Codec.decodeC2S(Codec.encode(new C2S.GroupCreate(1, " padded", List.of(U1)))));
+        assertThrows(ProtocolException.class,
+                () -> Codec.decodeC2S(Codec.encode(new C2S.GroupCreate(1, "x".repeat(33), List.of(U1)))));
+        assertThrows(ProtocolException.class,
+                () -> Codec.decodeC2S(Codec.encode(new C2S.GroupCreate(1, "Twice", List.of(U1, U1)))));
     }
 }

@@ -25,9 +25,13 @@ public final class AttachMenu {
         void pickGame();
 
         String share(Kind kind);
+
+        default boolean group() {
+            return false;
+        }
     }
 
-    public static final String PHOTO = "Photo", LOCATION = "Location", GAME = "Game";
+    public static final String PHOTO = "Photo or video", LOCATION = "Location", GAME = "Game";
     public static final String ONCE = "Send my current location", LIVE_15 = "Share live for 15 minutes",
             LIVE_60 = "Share live for 1 hour";
     public static final String SEND = "Send", START = "Start sharing", CANCEL = "Cancel", CLOSE = "Close";
@@ -126,7 +130,10 @@ public final class AttachMenu {
         boolean can = s.refusal() == null && s.position() != null;
         return switch (step) {
             case CLOSED -> List.of();
-            case MENU -> List.of(
+            case MENU -> host.group() ? List.of(new Entry(PHOTO, true, false, () -> {
+                close();
+                host.pickPhoto();
+            })) : List.of(
                     new Entry(PHOTO, true, false, () -> {
                         close();
                         host.pickPhoto();

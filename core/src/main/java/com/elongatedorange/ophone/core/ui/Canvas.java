@@ -24,4 +24,8 @@ public interface Canvas {
     void pushClip(float x, float y, float w, float h);
 
     void popClip();
+
+    default void pushLayer(float dx, float dy, float scale, float alpha) {}
+
+    default void popLayer() {}
 }

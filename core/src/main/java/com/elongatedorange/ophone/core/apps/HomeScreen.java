@@ -6,6 +6,7 @@ import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FontWeight;
 import com.elongatedorange.ophone.core.ui.ImageRef;
+import com.elongatedorange.ophone.core.ui.Motion;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.core.ui.widgets.IconTile;
 import java.util.ArrayList;
@@ -44,6 +45,8 @@ public final class HomeScreen {
     private final List<IconTile> dock = new ArrayList<>();
     private final Map<String, Folder> folders = new LinkedHashMap<>();
     private Folder open;
+    private Folder fading;
+    private final Motion.Tween folderShown = new Motion.Tween(240f);
 
     public HomeScreen(List<App> apps, Set<String> dockIds, Consumer<String> open) {
         List<App> docked = new ArrayList<>();
@@ -156,13 +159,23 @@ public final class HomeScreen {
         }
         c.fillRoundRect(DOCK_X, DOCK_Y, DOCK_W, DOCK_H, DOCK_RADIUS, DOCK_BG);
         for (IconTile t : dock) t.draw(c, badges.applyAsInt(t.appId));
-        Folder f = open;
-        if (f == null) return;
-        c.fillRect(0, 0, Theme.SCREEN_W, Theme.SCREEN_H, SCRIM);
+        if (open != null) fading = open;
+        folderShown.target(open == null ? 0f : 1f);
+        float v = folderShown.value();
+        Folder f = v > 0.01f ? fading : null;
+        if (f == null) {
+            fading = null;
+            return;
+        }
+        c.fillRect(0, 0, Theme.SCREEN_W, Theme.SCREEN_H, Motion.fade(SCRIM, v));
+        float sc = Motion.lerp(0.82f, 1f, v);
+        float px = f.tile().x + f.tile().w / 2, py = f.tile().y + ICON / 2;
+        c.pushLayer(px * (1 - sc), py * (1 - sc), sc, v);
         c.text(f.name(), Theme.SCREEN_W / 2f, f.cardY() - FOLDER_TITLE_GAP - FOLDER_TITLE_SIZE, FOLDER_TITLE_SIZE,
                 FontWeight.SEMIBOLD, Theme.TEXT, Align.CENTER);
         c.fillRoundRect(CARD_X, f.cardY(), CARD_W, f.cardH(), CARD_RADIUS, CARD_BG);
         for (IconTile t : f.apps()) t.draw(c, badges.applyAsInt(t.appId));
+        c.popLayer();
     }
 
     public boolean onTap(float x, float y) {

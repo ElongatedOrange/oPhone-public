@@ -468,11 +468,15 @@ final class RtcPeerLink implements PeerLink {
         }
         MediaStreamTrack track = transceiver.getReceiver().getTrack();
         if (track instanceof AudioTrack audio) {
-            audio.setVolume(engine.volume());
+            audio.setVolume(engine.volumeFor(peer));
             remoteAudio.add(audio);
         } else if (track instanceof VideoTrack remote && video && remoteVideo == null) {
             remoteVideo = VideoReceiver.attach(engine, listener, remote);
         }
+    }
+
+    UUID peer() {
+        return peer;
     }
 
     void applyVolume(float volume) {

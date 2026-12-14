@@ -47,6 +47,67 @@ final class DevHomeCheck {
         }
     }
 
+    private void model(Minecraft mc, PhoneOS os) {
+        com.elongatedorange.ophone.core.phone.CaseDesign[] designs =
+                com.elongatedorange.ophone.core.phone.CaseDesign.values();
+        int[] colours = {0xFF1C1C1E, 0xFF0A84FF, 0xFFFF453A, 0xFF34C759, 0xFFBF5AF2, 0xFFF2F2F7, 0xFF34C759,
+                0xFF1C1C1E, 0xFFBF5AF2, 0xFF1C1C1E};
+        if (ticks == START) {
+            mc.player.setXRot(0f);
+            OPhoneClient.session().toggleRaised();
+            os.tap(180, 400);
+            OPhoneClient.session().toggleFocus();
+
+        } else if (ticks == START + 30) {
+            dumpMainView(mc, "model-front.png");
+            os.openApp("settings");
+        } else if (ticks == START + 31) {
+            dump(os, "model-settings-root.png");
+            os.tap(180, Integer.getInteger("ophone.devTapY", 200));
+        } else if (ticks > START + 31 && ticks <= START + 31 + designs.length * 10) {
+            int step = ticks - START - 32, i = step / 10;
+            if (step % 10 == 0) {
+                int colour = colours[i];
+                OPhoneClient.context().updateSettings(s -> s.withCaseColor(designs[i].on(colour)));
+            } else if (step % 10 == 6) {
+                dumpMainView(mc, "model-" + i + ".png");
+            }
+        } else if (ticks == START + 50 + designs.length * 10) {
+            os.scroll(180, 500, -300);
+        } else if (ticks == START + 54 + designs.length * 10) {
+            dump(os, "model-settings-case.png");
+        } else if (ticks == START + 56 + designs.length * 10) {
+            mc.stop();
+        }
+    }
+
+    private void extras(Minecraft mc, PhoneOS os) {
+        if (ticks == START) {
+            OPhoneClient.session().toggleRaised();
+            os.tap(180, 400);
+        } else if (ticks == START + 20) {
+            dump(os, "extras-home.png");
+            os.openApp("notes");
+            os.tap(330, 60);
+            for (char ch : "Nether portal".toCharArray()) os.character(ch);
+            os.key(com.elongatedorange.ophone.core.input.PhoneKey.ENTER, true);
+            for (char ch : "Overworld side is at 104 71 -388, bring obsidian and a flint and steel".toCharArray()) {
+                os.character(ch);
+            }
+        } else if (ticks == START + 30) {
+            dump(os, "extras-note.png");
+            os.back();
+        } else if (ticks == START + 40) {
+            dump(os, "extras-notes.png");
+            os.openApp("calculator");
+            for (char ch : "64*27".toCharArray()) os.character(ch);
+        } else if (ticks == START + 50) {
+            dump(os, "extras-calculator.png");
+        } else if (ticks == START + 56) {
+            mc.stop();
+        }
+    }
+
     private void step(Minecraft mc) {
         if (mc.level == null || mc.player == null) {
             if (!worldRequested && (mc.gui.screen() instanceof TitleScreen
@@ -59,6 +120,14 @@ final class DevHomeCheck {
         if (mc.gui.screen() != null) return;
         ticks++;
         PhoneOS os = OPhoneClient.os();
+        if ("model".equals(System.getProperty("ophone.devHomeCheck"))) {
+            model(mc, os);
+            return;
+        }
+        if ("extras".equals(System.getProperty("ophone.devHomeCheck"))) {
+            extras(mc, os);
+            return;
+        }
         if (ticks == START - 20) {
             OPhoneClient.context().notifications().post(new Notification("test", "Test notification",
                     "The first of two, posted by the dev home check.", System.currentTimeMillis()));
@@ -81,7 +150,7 @@ final class DevHomeCheck {
         } else if (ticks == START + 30) {
             dump(os, "home-folder-games.png");
         } else if (ticks == START + 34) {
-            os.tap(180, 60);
+            os.tap(180, 620);
             if (!os.openHomeFolder().isEmpty()) fail("a tap outside its card did not close the folder");
             openFolder(os);
             if (!os.back() || !os.openHomeFolder().isEmpty()) fail("back did not close the folder");
@@ -107,6 +176,13 @@ final class DevHomeCheck {
                             fail("tapping the {} tile opened '{}'", expected, os.foregroundAppId());
                         }
                     }
+                } else if (phase == 6) {
+                    dump(os, "motion-open-" + APPS.get(i) + ".png");
+                } else if (phase == OPEN_WAIT - 14 && APPS.get(i).equals("settings")) {
+                    dump(os, "settings-root.png");
+                    os.tap(180, 127);
+                } else if (phase == OPEN_WAIT - 10 && APPS.get(i).equals("settings")) {
+                    dump(os, "motion-settings-push.png");
                 } else if (phase == OPEN_WAIT) {
                     dump(os, "home-app-" + APPS.get(i) + ".png");
                 } else if (phase == OPEN_WAIT + 1) {

@@ -70,6 +70,10 @@ final class DevCameraCheck {
         }
         if (mc.gui.screen() != null) return;
         ticks++;
+        if ("video".equals(System.getProperty("ophone.devCameraCheck"))) {
+            videoStep(mc);
+            return;
+        }
         switch (ticks) {
             case 60 -> {
                 mc.player.setXRot(10f);
@@ -138,6 +142,59 @@ final class DevCameraCheck {
             }
         }
         if (os != null && ticks > 60 && streams.drawPhone()) OPhoneClient.screenTarget().debugDraw(os, null);
+    }
+
+    private void videoStep(Minecraft mc) {
+        switch (ticks) {
+            case 60 -> {
+                mc.player.setXRot(10f);
+                OPhoneClient.session().toggleRaised();
+                os = new PhoneOS(OPhoneClient.context(), List.of(new CameraApp(), new PhotosApp()));
+                os.tap(180, 400);
+                os.openApp(CameraApp.ID);
+            }
+            case 100 -> {
+                dump("camera-photo-mode.png");
+                os.tap(326, 74);
+                os.tap(138, 656);
+            }
+            case 105 -> os.tap(SHUTTER_X, CONTROLS_Y);
+            case 120, 140 -> OPhoneClient.context().playUi("bell");
+            case 130 -> mc.level.playLocalSound(mc.player.getX() + 6, mc.player.getY(), mc.player.getZ(),
+                    net.minecraft.sounds.SoundEvents.ANVIL_LAND, net.minecraft.sounds.SoundSource.BLOCKS, 1f, 1f, false);
+            case 150 -> dump("camera-recording.png");
+            case 160 -> os.pauseForeground();
+            case 175 -> {
+                dump("camera-lowered.png");
+                os.resumeForeground();
+            }
+            case 190 -> os.tap(SHUTTER_X, CONTROLS_Y);
+            case 230 -> {
+                dump("camera-after-video.png");
+                os.openApp(PhotosApp.ID);
+            }
+            case 250 -> {
+                dump("photos-grid-video.png");
+                os.tap(FIRST_CELL_X, FIRST_CELL_Y);
+            }
+            case 275 -> dump("video-playing-a.png");
+            case 300 -> dump("video-playing-b.png");
+            case 305 -> {
+                for (com.elongatedorange.ophone.core.data.Clip clip : OPhoneClient.context().clips().list()) {
+                    long bytes = OPhoneClient.context().clips().path(clip.id()).map(p -> p.toFile().length()).orElse(-1L);
+                    OPhoneClient.LOGGER.info("oPhone dev camera check: clip {} frames {} duration {} ms, {} bytes",
+                            clip.id(), clip.frames(), clip.durationMillis(), bytes);
+                }
+                mc.stop();
+            }
+            default -> {
+                if (ticks > 105 && ticks < 190) mc.player.setYRot(mc.player.getYRot() + 2f);
+            }
+        }
+        if (os != null && ticks > 60) {
+            os.tick(true);
+            OPhoneClient.screenTarget().debugDraw(os, null);
+        }
     }
 
     private void dump(String name) {

@@ -166,7 +166,7 @@ class MessagesAppGamesTest {
     @Test void thePlusMenuOffersGameAndChoosingAKindSendsTheInvitation() {
         openThread();
         assertTrue(tap(app.attachButton()));
-        assertEquals(List.of("Photo", "Location", "Game"), app.attach().options());
+        assertEquals(List.of("Photo or video", "Location", "Game"), app.attach().options());
         canvas();
         assertTrue(tap(app.attach().optionCentre(AttachMenu.GAME)));
         assertTrue(app.gamePicker().isOpen());

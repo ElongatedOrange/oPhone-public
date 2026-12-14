@@ -23,6 +23,10 @@ public final class InCallScreen {
     private static final float NAME_Y = 96, STATUS_Y = 134, BANNER_Y = 164, BANNER_W = 180, BANNER_H = 30;
     private static final float FIGURES_Y = 214, FIGURES_BOTTOM = 590, RINGING_Y = 598, VOICE_ONLY_Y = 620;
     private static final float BUTTON_TOP = 644, BUTTON_D = 56, BUTTON_STEP = 70;
+    private static final float TIGHT_D = 48, TIGHT_STEP = 58;
+    public static final float QUIET_W = 76, QUIET_H = 28;
+    static final String SILENCE = "Mute", UNSILENCE = "Unmute", SILENCED = "Muted for you";
+    static final String SILENCE_HINT = "Tap someone to mute them for you";
     private static final float GRID_STATUS_Y = 56, GRID_BANNER_Y = 84;
     static final float PREVIEW_W = 96, PREVIEW_H = 170, PREVIEW_X = Theme.SCREEN_W - 12 - PREVIEW_W,
             PREVIEW_Y = Theme.STATUS_BAR_H + 8, PREVIEW_RADIUS = 12;
@@ -38,7 +42,10 @@ public final class InCallScreen {
 
     private final Clock clock;
     private final CallHost host;
-    private final CallUi.RoundAction mute, camera, flip, add, end;
+    private final CallUi.RoundAction mute, deafen, camera, flip, add, end;
+    private record Quiet(UUID who, float x, float y) {}
+    private final List<Quiet> quiets = new ArrayList<>();
+    private boolean groupShown;
     private final GroupGrid grid = new GroupGrid();
     private final Widget preview = new Widget() {
         @Override public void draw(Canvas c) { }
@@ -61,6 +68,9 @@ public final class InCallScreen {
         mute = new CallUi.RoundAction("Mute", () -> shownMuted ? Theme.TEXT : Theme.SURFACE, () -> true,
                 () -> host.calls().setMuted(!host.calls().muted()))
                 .place(first, BUTTON_TOP, BUTTON_D);
+        deafen = new CallUi.RoundAction("Deafen", () -> host.calls().deafened() ? Theme.TEXT : Theme.SURFACE,
+                () -> true, () -> host.calls().setDeafened(!host.calls().deafened()))
+                .place(first, BUTTON_TOP, BUTTON_D);
         camera = new CallUi.RoundAction("Camera", () -> host.calls().cameraOn() ? Theme.TEXT : Theme.SURFACE,
                 this::canCamera, () -> host.calls().setCameraOn(!host.calls().cameraOn()))
                 .place(first + BUTTON_STEP, BUTTON_TOP, BUTTON_D);
@@ -82,6 +92,8 @@ public final class InCallScreen {
     public List<Tile> tiles() { return grid.tiles(); }
 
     public Widget muteButton() { return mute; }
+
+    public Widget deafenButton() { return deafen; }
 
     public Widget cameraButton() { return camera; }
 
@@ -124,7 +136,7 @@ public final class InCallScreen {
     }
 
     private boolean canCamera() {
-        return view != null && view.videoAllowed();
+        return view != null;
     }
 
     private void remember(CallView v) {
@@ -144,6 +156,8 @@ public final class InCallScreen {
         shownMuted = calls.muted();
         remember(v);
         previewShown = false;
+        quiets.clear();
+        groupShown = false;
         grid.clear();
         c.fillRect(0, 0, Theme.SCREEN_W, Theme.SCREEN_H, Theme.BG);
         if (phase == Calls.Phase.ENDED) {
@@ -168,7 +182,7 @@ public final class InCallScreen {
         fading = remoteVideo;
         boolean controls = !fading || now - lastTouch < CONTROLS_FADE_MILLIS;
 
-        drawFigures(c, v.others());
+        drawFigures(c, v.others(), !remoteVideo && controls);
         if (remoteVideo) {
             c.image(new ImageRef.CallVideo(solo.uuid()), 0, 0, Theme.SCREEN_W, Theme.SCREEN_H, 0);
         }
@@ -213,6 +227,7 @@ public final class InCallScreen {
     }
 
     private void drawGroup(Canvas c, CallView v, String status) {
+        groupShown = true;
         grid.draw(c, v, host.calls(), cameraSeen, u -> CallUi.ringingName(host.contacts(), v, u));
         CallUi.centred(c, status, GRID_STATUS_Y, CallUi.TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT_DIM);
         if (v.secondsLeftOrMinus1() >= 0) {
@@ -224,13 +239,17 @@ public final class InCallScreen {
     private void drawControls(Canvas c, CallView v) {
         if (!v.videoAllowed() && host.videoRequested()) {
             CallUi.centred(c, VOICE_ONLY, VOICE_ONLY_Y, 14, FontWeight.REGULAR, CallUi.AMBER);
+        } else if (groupShown && !v.others().isEmpty()) {
+            CallUi.centred(c, SILENCE_HINT, VOICE_ONLY_Y, 13, FontWeight.REGULAR, Theme.TEXT_DIM);
         }
         addShown = room(v) > 0;
-        List<CallUi.RoundAction> shown = addShown ? List.of(mute, camera, flip, add, end)
-                : List.of(mute, camera, flip, end);
-        float first = Theme.SCREEN_W / 2f - (shown.size() - 1) * BUTTON_STEP / 2;
+        List<CallUi.RoundAction> shown = addShown ? List.of(mute, deafen, camera, flip, add, end)
+                : List.of(mute, deafen, camera, flip, end);
+        boolean tight = shown.size() > 5;
+        float step = tight ? TIGHT_STEP : BUTTON_STEP, d = tight ? TIGHT_D : BUTTON_D;
+        float first = Theme.SCREEN_W / 2f - (shown.size() - 1) * step / 2;
         for (int i = 0; i < shown.size(); i++) {
-            shown.get(i).place(first + i * BUTTON_STEP, BUTTON_TOP, BUTTON_D).draw(c);
+            shown.get(i).place(first + i * step, BUTTON_TOP + (BUTTON_D - d) / 2, d).draw(c);
         }
     }
 
@@ -248,7 +267,7 @@ public final class InCallScreen {
         c.text(text, x + BANNER_W / 2, y + (BANNER_H - 15) / 2, 15, FontWeight.SEMIBOLD, Theme.BG, Align.CENTER);
     }
 
-    private void drawFigures(Canvas c, List<CallView.Participant> others) {
+    private void drawFigures(Canvas c, List<CallView.Participant> others, boolean withQuiet) {
         int n = others.size();
         if (n == 0) return;
         float colW = Theme.SCREEN_W / (float) n;
@@ -272,6 +291,14 @@ public final class InCallScreen {
             if (!p.attached()) {
                 y += 20;
                 c.text(RECONNECTING, cx, y, 13, FontWeight.REGULAR, CallUi.AMBER, Align.CENTER);
+            }
+            if (withQuiet) {
+                boolean quiet = host.calls().silenced(p.uuid());
+                float px = cx - QUIET_W / 2, py = y + 24;
+                c.fillRoundRect(px, py, QUIET_W, QUIET_H, QUIET_H / 2, quiet ? Theme.TEXT : Theme.SURFACE);
+                c.text(quiet ? UNSILENCE : SILENCE, cx, py + (QUIET_H - 13) / 2, 13, FontWeight.SEMIBOLD,
+                        quiet ? Theme.BG : Theme.TEXT, Align.CENTER);
+                quiets.add(new Quiet(p.uuid(), px, py));
             }
         }
     }
@@ -301,7 +328,22 @@ public final class InCallScreen {
             return true;
         }
         if (hidden) return true;
-        return mute.onTap(x, y) || camera.onTap(x, y) || flip.onTap(x, y) || (addShown && add.onTap(x, y))
+        for (Quiet q : quiets) {
+            if (x >= q.x() && x < q.x() + QUIET_W && y >= q.y() - 4 && y < q.y() + QUIET_H + 4) {
+                host.calls().setSilenced(q.who(), !host.calls().silenced(q.who()));
+                return true;
+            }
+        }
+        if (groupShown && y < BUTTON_TOP) {
+            for (Tile t : grid.tiles()) {
+                if (t.who() != null && !t.self() && !t.ringing() && x >= t.x() && x < t.x() + t.w() && y >= t.y()
+                        && y < t.y() + t.h()) {
+                    host.calls().setSilenced(t.who(), !host.calls().silenced(t.who()));
+                    return true;
+                }
+            }
+        }
+        return mute.onTap(x, y) || deafen.onTap(x, y) || camera.onTap(x, y) || flip.onTap(x, y) || (addShown && add.onTap(x, y))
                 || end.onTap(x, y);
     }
 }

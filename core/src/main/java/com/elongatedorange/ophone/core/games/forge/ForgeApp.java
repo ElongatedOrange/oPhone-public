@@ -7,6 +7,7 @@ import com.elongatedorange.ophone.core.games.forge.ForgeGame.Phase;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FontWeight;
+import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.protocol.Game;
 import java.util.List;
@@ -261,32 +262,20 @@ public final class ForgeApp extends GameShell<ForgeGame> {
         c.text(caption, Theme.SCREEN_W / 2f, CAPTION_Y, 13, FontWeight.REGULAR, Theme.TEXT_DIM, Align.CENTER);
     }
 
+    private static final String[] ORE_BLOCK = {"", "coal_block", "copper_block", "iron_block", "gold_block",
+            "redstone_block", "emerald_block", "diamond_block", "netherite_block", "cobblestone"};
+
     private static void drawOre(Canvas c, int ore, float cx, float cy, float size, float alpha) {
         if (ore < ForgeGame.COAL || ore > ForgeGame.COBBLE || size <= 0.5f) return;
-        float x = cx - size / 2, y = cy - size / 2, r = size * 0.22f, lip = size * 0.08f;
+        float x = cx - size / 2, y = cy - size / 2, r = size * 0.12f, lip = size * 0.08f;
         c.fillRoundRect(x, y, size, size, r, withAlpha(LIP[ore], alpha));
-        c.fillRoundRect(x, y, size, size - lip, r, withAlpha(FACE[ore], alpha));
-        float my = cy - lip / 2;
-        if (ore == ForgeGame.COBBLE) {
-            int crack = withAlpha(COBBLE_CRACK, alpha);
-            float u = size / 14f;
-            c.fillRect(cx - 4 * u, my - 3 * u, 5 * u, u, crack);
-            c.fillRect(cx, my - 3 * u, u, 3 * u, crack);
-            c.fillRect(cx - 2 * u, my + u, 6 * u, u, crack);
-            c.fillRect(cx - 2 * u, my + u, u, 3 * u, crack);
-            c.fillRect(cx + 3 * u, my - u, u, 2 * u, crack);
-            return;
-        }
-        float stone = size * 0.52f;
-        c.fillRoundRect(cx - stone / 2, my - stone / 2, stone, stone, stone * 0.3f, withAlpha(STONE[ore], alpha));
-        float glint = stone * 0.2f;
-        c.fillRoundRect(cx - stone / 2 + glint * 0.7f, my - stone / 2 + glint * 0.7f, glint, glint, glint / 2,
-                withAlpha(Theme.TEXT, (ore == ForgeGame.COAL ? 0.25f : 0.7f) * alpha));
-        if (size >= 40) {
-            float text = stone * 0.74f;
-            c.text(Integer.toString(ore), cx, my - text / 2, text, FontWeight.SEMIBOLD, withAlpha(MARK[ore], alpha),
-                    Align.CENTER);
-        }
+        c.image(ImageRef.Vanilla.block(ORE_BLOCK[ore]).tinted(withAlpha(0xFFFFFFFF, alpha)), x, y, size, size - lip, r);
+        if (ore == ForgeGame.COBBLE || size < 40) return;
+        float badge = size * 0.34f, bx = x + size - badge - 3, by = y + size - lip - badge - 3;
+        c.fillRoundRect(bx, by, badge, badge, badge / 2, withAlpha(0xC0000000, alpha));
+        float text = badge * 0.74f;
+        c.text(Integer.toString(ore), bx + badge / 2, by + (badge - text) / 2, text, FontWeight.SEMIBOLD,
+                withAlpha(Theme.TEXT, alpha), Align.CENTER);
     }
 
     private static int withAlpha(int argb, float alpha) {

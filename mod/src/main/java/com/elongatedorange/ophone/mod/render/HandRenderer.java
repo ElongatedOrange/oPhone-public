@@ -43,6 +43,8 @@ public final class HandRenderer {
     static final int TINT_CAMERA = 0xFF8E8E93;
     static final int TINT_OTHER = 0xFF0A84FF;
 
+    private static final String SHOW_BACK = System.getProperty("ophone.devShowBack");
+
     public record PhoneView(float raise, float focus, int caseColor, int screenTint, HumanoidArm arm, boolean selfie) {}
 
     static HumanoidArm phoneArm(HumanoidArm mainArm, boolean inMainHand) {
@@ -106,6 +108,9 @@ public final class HandRenderer {
         Compat.rotateDegrees(poseStack, Axis.YP, pose.yawDeg());
         Compat.rotateDegrees(poseStack, Axis.XP, pose.pitchDeg());
         Compat.rotateDegrees(poseStack, Axis.ZP, pose.rollDeg());
+        if (SHOW_BACK != null) {
+            Compat.rotateDegrees(poseStack, Axis.YP, 180f + Float.parseFloat(SHOW_BACK));
+        }
         poseStack.scale(pose.scale(), pose.scale(), pose.scale());
         PhoneModel.submit(poseStack, collector, view.caseColor(), lightCoords, OPhoneClient.screenTarget().texture());
         poseStack.popPose();

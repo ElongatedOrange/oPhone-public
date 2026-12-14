@@ -132,6 +132,18 @@ class ContactsAppTest {
         assertFalse(texts.contains("Bea"), texts.toString());
     }
 
+    @Test void anInviteSentToTheWrongPersonCanBeCancelled() {
+        loginWithContacts();
+        assertTrue(drawnTexts().contains(ContactsApp.CANCEL));
+        assertFalse(tapRowAt("sent:Nobody_42", 40), "only the Cancel label cancels");
+        assertTrue(h.sent(C2S.ContactCancel.class).isEmpty());
+
+        assertTrue(tapRowAt("sent:Nobody_42", 330));
+        assertEquals("Nobody_42", h.sent(C2S.ContactCancel.class).getFirst().name());
+        assertTrue(tapRowAt("sent:" + CAM, 330));
+        assertEquals("Cam", h.sent(C2S.ContactCancel.class).getLast().name());
+    }
+
     @Test void listsRequestsContactsAndSent() {
         loginWithContacts();
         List<String> texts = drawnTexts();

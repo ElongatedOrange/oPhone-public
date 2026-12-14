@@ -1,6 +1,7 @@
 package com.elongatedorange.ophone.core.online;
 
 import com.elongatedorange.ophone.core.call.MediaEngine;
+import com.elongatedorange.ophone.core.data.ClipIndex;
 import com.elongatedorange.ophone.core.data.PhotoIndex;
 import com.elongatedorange.ophone.core.data.ScoreStore;
 import com.elongatedorange.ophone.core.data.Settings;
@@ -24,6 +25,7 @@ public final class OnlineHarness {
     public final FakeTransport transport = new FakeTransport();
     public final NotificationCenter notifications = new NotificationCenter(() -> false);
     public final PhotoIndex photos;
+    public final ClipIndex clips;
     public final ScoreStore scores;
     public String playerName;
     public final Path accountsRoot;
@@ -44,6 +46,7 @@ public final class OnlineHarness {
     public OnlineHarness(Path dir, ScoreStore scores) {
         this.scores = scores;
         this.photos = new PhotoIndex(dir.resolve("photos"));
+        this.clips = new ClipIndex(dir.resolve("clips"));
         this.accountsRoot = dir.resolve("accounts");
         Supplier<OnlineGate> gate = () -> OnlineGate.evaluate(true, true, true, false, settings.onlineConsent());
         SessionProver prover = new SessionProver() {
@@ -62,6 +65,7 @@ public final class OnlineHarness {
         this.online = new Online(client, gate, accountsRoot, photos, notifications,
                 change -> settings = change.apply(settings), () -> nowMillis, this::background, () -> settings,
                 () -> engine, scores, () -> playerName != null ? playerName : username, () -> position);
+        online.setClips(clips);
     }
 
     private <T> void background(Supplier<T> work, Consumer<Optional<T>> then) {

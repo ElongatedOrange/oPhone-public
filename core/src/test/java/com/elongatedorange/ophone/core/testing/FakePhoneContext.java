@@ -52,12 +52,17 @@ public class FakePhoneContext implements PhoneContext {
     private final List<Runnable> pending = new ArrayList<>();
     private final NotificationCenter notifications = new NotificationCenter(() -> settings.doNotDisturb());
     private final PhotoIndex photos;
+    private final com.elongatedorange.ophone.core.data.ClipIndex clips;
+    public boolean framesAvailable = true;
+    public com.elongatedorange.ophone.core.phone.FrameSink frameSink;
+    public long nanos;
     private final ScoreStore scores;
     private final MapsStore maps;
     private final Path dir;
 
     public FakePhoneContext(Path dir) {
         this.photos = new PhotoIndex(dir.resolve("photos"));
+        this.clips = new com.elongatedorange.ophone.core.data.ClipIndex(dir.resolve("clips"));
         this.scores = new ScoreStore(dir);
         this.maps = new MapsStore(dir.resolve("maps"));
         this.dir = dir;
@@ -74,6 +79,20 @@ public class FakePhoneContext implements PhoneContext {
     @Override public NotificationCenter notifications() { return notifications; }
 
     @Override public PhotoIndex photos() { return photos; }
+
+    @Override public com.elongatedorange.ophone.core.data.ClipIndex clips() { return clips; }
+
+    @Override
+    public boolean startFrames(ImageRef.Feed feed, int width, int height, int fps,
+                               com.elongatedorange.ophone.core.phone.FrameSink frames) {
+        if (!framesAvailable) return false;
+        frameSink = frames;
+        return true;
+    }
+
+    @Override public void stopFrames() { frameSink = null; }
+
+    @Override public long nanoTime() { return nanos; }
 
     @Override public ScoreStore scores() { return scores; }
 
@@ -145,6 +164,7 @@ public class FakePhoneContext implements PhoneContext {
             online = new Online(client, gate, dir.resolve("accounts"), photos, notifications, this::updateSettings,
                     () -> 0L, this::background, this::settings, () -> null, scores, this::playerName,
                     this::position);
+            online.setClips(clips);
         }
         return online;
     }

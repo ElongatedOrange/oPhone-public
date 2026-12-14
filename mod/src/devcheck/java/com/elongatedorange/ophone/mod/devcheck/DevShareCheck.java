@@ -199,7 +199,99 @@ final class DevShareCheck {
         log("built a private phone at home");
     }
 
+    private static byte[] picture() {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(240, 320,
+                java.awt.image.BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < 320; y++) {
+            for (int x = 0; x < 240; x++) {
+                image.setRGB(x, y, 0xFF000000 | (x * 255 / 240) << 16 | (y * 255 / 320) << 8 | 0x60);
+            }
+        }
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try {
+            javax.imageio.ImageIO.write(image, "jpg", bytes);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return bytes.toByteArray();
+    }
+
+    private void groupScript(Minecraft mc) {
+        UUID crew = UUID.fromString("00000000-0000-0000-0000-00000000c0c0");
+        UUID eve = UUID.fromString("00000000-0000-0000-0000-0000000000e0");
+        steps.add(() -> {
+            online.tick();
+            server.open();
+            server.receive(new S2C.Welcome(ME, "Me", "tok"));
+            server.receive(new S2C.Contacts(List.of(contact(BOB, "Bob"), contact(AMY, "Amy"), contact(CAT, "Cat"),
+                    new S2C.Contact(null, "Wrong_Person", ContactState.OUTGOING))));
+            server.receive(new S2C.Groups(List.of(new S2C.Group(crew, "Base builders", ME, List.of(
+                    new S2C.GroupMember(ME, "Me"), new S2C.GroupMember(BOB, "Bob"), new S2C.GroupMember(AMY, "Amy"),
+                    new S2C.GroupMember(eve, "Eve"))))));
+            long now = System.currentTimeMillis();
+            message(BOB, now - 9 * 60_000L, "Storage room is done", null);
+            server.receive(new S2C.Message("g1", BOB, now - 6 * 60_000L, "Who has spare iron?", null, null, crew,
+                    null));
+            server.receive(new S2C.Message("g2", eve, now - 5 * 60_000L, "I do, coming over", null, null, crew,
+                    null));
+            server.receive(new S2C.Message("g3", eve, now - 4 * 60_000L, null,
+                    java.util.Base64.getEncoder().encodeToString(picture()), null, crew, null));
+            online.messenger().sendText(crew, "Nice one");
+            taken();
+            if (!crew.equals(server.sent(C2S.Send.class).getLast().group())) fail("the group send named no group");
+        });
+        steps.add(() -> dump("groups-list.png"));
+        steps.add(() -> messages.openThread(crew));
+        steps.add(() -> {
+            dump("groups-thread.png");
+            os.altTap(100, 500);
+        });
+        steps.add(() -> {
+            dump("groups-save-picture.png");
+            os.tap(20, 300);
+            os.tap(330, 60);
+        });
+        steps.add(() -> {
+            dump("groups-menu.png");
+            os.tap(20, 300);
+            os.tap(34, 716);
+        });
+        steps.add(() -> {
+            dump("groups-attach.png");
+            os.back();
+            os.back();
+            os.tap(320, 70);
+        });
+        steps.add(() -> {
+            dump("groups-new.png");
+            os.tap(180, 150);
+            for (char ch : "Mine crew".toCharArray()) os.character(ch);
+            os.tap(100, 230);
+            os.tap(100, 280);
+        });
+        steps.add(() -> {
+            dump("groups-new-filled.png");
+            os.back();
+            os.back();
+            messages.openThread(BOB);
+        });
+        steps.add(() -> dump("groups-direct-thread.png"));
+        steps.add(() -> {
+            if (failures == 0) {
+                log("done: PASS");
+            } else {
+                OPhoneClient.LOGGER.error(LOG + "done: FAIL, {} problem(s) above", failures);
+            }
+        });
+        steps.add(() -> { });
+        steps.add(mc::stop);
+    }
+
     private void script(Minecraft mc) {
+        if ("groups".equals(System.getProperty("ophone.devShareCheck"))) {
+            groupScript(mc);
+            return;
+        }
         steps.add(() -> {
             online.tick();
             server.open();

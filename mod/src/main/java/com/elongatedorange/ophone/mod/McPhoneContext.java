@@ -39,6 +39,11 @@ public final class McPhoneContext implements PhoneContext {
     private Settings settings;
     private final NotificationCenter notifications;
     private final PhotoIndex photos;
+    private final com.elongatedorange.ophone.core.data.ClipIndex clips;
+    private WorldCapture.StreamSpec recording;
+    private com.elongatedorange.ophone.core.phone.FrameSink recordingFrames;
+    private final com.elongatedorange.ophone.mod.camera.GameSoundTap soundTap =
+            new com.elongatedorange.ophone.mod.camera.GameSoundTap();
     private final ScoreStore scores;
     private final DashStore dashStore;
     private final MapsStore maps;
@@ -57,6 +62,7 @@ public final class McPhoneContext implements PhoneContext {
         this.settings = settingsStore.load();
         this.notifications = new NotificationCenter(() -> settings.doNotDisturb());
         this.photos = new PhotoIndex(dataDir.resolve("photos"));
+        this.clips = new com.elongatedorange.ophone.core.data.ClipIndex(dataDir.resolve("videos"));
         this.scores = new ScoreStore(dataDir);
         this.dashStore = new DashStore(dataDir);
         this.maps = new MapsStore(dataDir.resolve("maps"));
@@ -156,6 +162,41 @@ public final class McPhoneContext implements PhoneContext {
 
     @Override public PhotoIndex photos() { return photos; }
 
+    @Override public com.elongatedorange.ophone.core.data.ClipIndex clips() { return clips; }
+
+    @Override
+    public boolean startFrames(ImageRef.Feed feed, int width, int height, int fps,
+                               com.elongatedorange.ophone.core.phone.FrameSink frames) {
+        if (capture.streamSpec() != null) return false;
+        recording = new WorldCapture.StreamSpec(feed, width, height, fps);
+        recordingFrames = frames;
+        soundTap.start(frames);
+        return true;
+    }
+
+    @Override
+    public void stopFrames() {
+        WorldCapture.StreamSpec spec = recording;
+        recording = null;
+        recordingFrames = null;
+        soundTap.stop();
+        if (spec != null && spec.equals(capture.streamSpec())) capture.stopStream();
+    }
+
+    public void pumpRecording() {
+        WorldCapture.StreamSpec spec = recording;
+        com.elongatedorange.ophone.core.phone.FrameSink frames = recordingFrames;
+        if (spec == null || frames == null || capture.streamSpec() != null) return;
+        try {
+            capture.requestStream(spec.feed(), spec.width(), spec.height(), spec.fps(), frames::frame);
+        } catch (RuntimeException | LinkageError e) {
+            OPhoneClient.LOGGER.error("oPhone: could not start recording", e);
+            recording = null;
+            recordingFrames = null;
+            soundTap.stop();
+        }
+    }
+
     @Override public ScoreStore scores() { return scores; }
 
     @Override public DashStore dashStore() { return dashStore; }
@@ -178,6 +219,8 @@ public final class McPhoneContext implements PhoneContext {
     public static SimpleSoundInstance soundFor(String soundId) {
         return switch (soundId) {
             case "shutter" -> SimpleSoundInstance.forUI(SoundEvents.UI_CARTOGRAPHY_TABLE_TAKE_RESULT, 1.0f);
+            case "record_start" -> SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_HAT.value(), 1.4f, 0.5f);
+            case "record_stop" -> SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_HAT.value(), 0.9f, 0.5f);
             case "chime" -> SimpleSoundInstance.forUI(SoundEvents.AMETHYST_BLOCK_CHIME, 1.0f);
             case "noteblock" -> SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_HARP, 1.0f);
             case "bell" -> SimpleSoundInstance.forUI(SoundEvents.BELL_BLOCK, 1.0f);

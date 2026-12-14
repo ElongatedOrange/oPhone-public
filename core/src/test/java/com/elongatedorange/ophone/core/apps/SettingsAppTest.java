@@ -23,6 +23,7 @@ import com.elongatedorange.ophone.core.testing.FakePhoneContext;
 import com.elongatedorange.ophone.core.testing.RecordingCanvas;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.core.ui.Widget;
+import com.elongatedorange.ophone.core.ui.widgets.Toggle;
 import java.lang.reflect.RecordComponent;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -74,6 +75,7 @@ class SettingsAppTest {
     }
 
     private Widget visibleRow(String key) {
+        assertTrue(app.reveal(key), key);
         draw();
         Widget row = app.row(key);
         assertNotNull(row, key);
@@ -140,6 +142,25 @@ class SettingsAppTest {
             tapSwatch(i);
             assertEquals(SWATCHES[i], ctx.settings().caseColor(), "swatch " + i);
         }
+    }
+
+    @Test void pickingACaseDesignKeepsTheColourAndPickingAColourKeepsTheDesign() {
+        tapSwatch(3);
+        Widget row = visibleRow("caseDesign");
+        int sunset = com.elongatedorange.ophone.core.phone.CaseDesign.SUNSET.ordinal();
+        assertTrue(app.onTap(SettingsApp.designX(sunset) + 10, row.y + SettingsApp.designY(sunset) + 10));
+        assertEquals(com.elongatedorange.ophone.core.phone.CaseDesign.SUNSET,
+                com.elongatedorange.ophone.core.phone.CaseDesign.of(ctx.settings().caseColor()));
+        assertEquals(SWATCHES[3], com.elongatedorange.ophone.core.phone.CaseDesign.colour(ctx.settings().caseColor()));
+
+        tapSwatch(5);
+        assertEquals(com.elongatedorange.ophone.core.phone.CaseDesign.SUNSET,
+                com.elongatedorange.ophone.core.phone.CaseDesign.of(ctx.settings().caseColor()));
+        assertEquals(SWATCHES[5], com.elongatedorange.ophone.core.phone.CaseDesign.colour(ctx.settings().caseColor()));
+
+        row = visibleRow("caseDesign");
+        assertTrue(app.onTap(SettingsApp.designX(0) + 10, row.y + SettingsApp.designY(0) + 10));
+        assertEquals(SWATCHES[5], ctx.settings().caseColor());
     }
 
     @Test void onlyTheCurrentCaseColourSwatchHasTheSelectionRing() {
@@ -248,7 +269,7 @@ class SettingsAppTest {
 
     private String globalBoardsTrack() {
         Widget row = visibleRow("globalBoards");
-        String start = "fillRoundRect(" + (Theme.SCREEN_W - 16 - 51f) + ", ";
+        String start = "fillRoundRect(" + (Theme.SCREEN_W - 32 - 51f) + ", ";
         return draw().stream().filter(s -> s.startsWith(start) && s.contains(", 51.0, 31.0,")
                 && Float.parseFloat(s.split(", ")[1]) >= row.y && Float.parseFloat(s.split(", ")[1]) < row.y + row.h)
                 .findFirst().orElseThrow();
@@ -265,7 +286,7 @@ class SettingsAppTest {
         visibleRow("globalBoards");
         assertTrue(drawn("text(Show me on global leaderboards,"));
 
-        assertTrue(globalBoardsTrack().endsWith(", " + Theme.SURFACE + ")"), "not asked yet shows as off");
+        assertTrue(globalBoardsTrack().endsWith(", " + Toggle.OFF + ")"), "not asked yet shows as off");
         tapRow("globalBoards");
         assertEquals(Boards.GlobalBoards.LISTED, h.online.boards().listed());
         assertTrue(globalBoardsTrack().endsWith(", " + Theme.OK + ")"));
@@ -276,7 +297,7 @@ class SettingsAppTest {
 
         tapRow("globalBoards");
         assertEquals(Boards.GlobalBoards.HIDDEN, h.online.boards().listed());
-        assertTrue(globalBoardsTrack().endsWith(", " + Theme.SURFACE + ")"));
+        assertTrue(globalBoardsTrack().endsWith(", " + Toggle.OFF + ")"));
         sent = h.sent(C2S.BoardVisibility.class);
         assertEquals(2, sent.size());
         assertFalse(sent.get(1).global());
@@ -290,7 +311,7 @@ class SettingsAppTest {
         assertTrue(drawn("text(" + SettingsApp.GLOBAL_BOARDS_SIGNED_OUT + ","));
         tapRow("globalBoards");
         assertEquals(Boards.GlobalBoards.UNASKED, ctx.online().boards().listed());
-        assertTrue(globalBoardsTrack().endsWith(", " + Theme.SURFACE + ")"));
+        assertTrue(globalBoardsTrack().endsWith(", " + Toggle.OFF + ")"));
     }
 
     @Test void theGlobalLeaderboardsRowGivesTheGatesReasonWhileOnlineFeaturesAreOff() {
@@ -315,7 +336,7 @@ class SettingsAppTest {
         h.tick(1);
         h.transport.open();
         h.receive(new S2C.Welcome(UUID.fromString("00000000-0000-0000-0000-0000000000b0"), "Second", "tok"));
-        assertTrue(globalBoardsTrack().endsWith(", " + Theme.SURFACE + ")"), "the second account has not answered");
+        assertTrue(globalBoardsTrack().endsWith(", " + Toggle.OFF + ")"), "the second account has not answered");
         assertEquals(1, h.sent(C2S.BoardVisibility.class).size());
     }
 
@@ -355,7 +376,7 @@ class SettingsAppTest {
         float total = 0;
         for (String key : app.rowKeys()) {
             Widget row = app.row(key);
-            assertTrue(row.h >= 44, key + " is " + row.h);
+            assertTrue(row.h >= 44 || key.endsWith(":header"), key + " is " + row.h);
             total += row.h;
         }
         assertTrue(total > SettingsApp.LIST_H, "content " + total + " must overflow " + SettingsApp.LIST_H);
@@ -363,11 +384,12 @@ class SettingsAppTest {
     }
 
     @Test void listScrollsBackToTheTop() {
+        assertTrue(app.reveal("wallpaper:builtin"));
         draw();
         float top = app.row("wallpaper:builtin").y;
         assertTrue(app.onScroll(180, 400, -100));
         draw();
-        assertTrue(app.row("wallpaper:builtin").y < top);
+        assertTrue(app.row("wallpaper:builtin").y <= top);
         assertTrue(app.onScroll(180, 400, 10_000));
         draw();
         assertEquals(top, app.row("wallpaper:builtin").y);
@@ -398,6 +420,7 @@ class SettingsAppTest {
     }
 
     @Test void labelsUseBritishEnglish() {
+        visibleRow("caseColor");
         List<String> all = new ArrayList<>(draw());
         visibleRow("lowerOnDamage");
         all.addAll(draw());

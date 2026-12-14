@@ -27,6 +27,7 @@ import net.minecraft.client.input.KeyEvent;
 public final class FocusInput {
     public static final float SCROLL_UNITS_PER_NOTCH = 40f;
     private static final int LEFT_BUTTON = InputConstants.MOUSE_BUTTON_LEFT;
+    private static final int RIGHT_BUTTON = InputConstants.MOUSE_BUTTON_RIGHT;
     private static final int ACTION_RELEASE = InputConstants.RELEASE;
     private static final int ACTION_PRESS = InputConstants.PRESS;
     private static final int ACTION_REPEAT = InputConstants.REPEAT;
@@ -70,6 +71,8 @@ public final class FocusInput {
             primaryHeld = true;
             primaryPressed = true;
             os().tap(pointer.x(), pointer.y());
+        } else if (button == RIGHT_BUTTON) {
+            os().altTap(pointer.x(), pointer.y());
         }
         return true;
     }

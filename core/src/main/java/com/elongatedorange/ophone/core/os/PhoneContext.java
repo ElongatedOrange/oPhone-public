@@ -1,6 +1,7 @@
 package com.elongatedorange.ophone.core.os;
 
 import com.elongatedorange.ophone.core.data.DashStore;
+import com.elongatedorange.ophone.core.data.ClipIndex;
 import com.elongatedorange.ophone.core.data.PhotoIndex;
 import com.elongatedorange.ophone.core.data.ScoreStore;
 import com.elongatedorange.ophone.core.data.Settings;
@@ -9,6 +10,7 @@ import com.elongatedorange.ophone.core.maps.WorldPos;
 import com.elongatedorange.ophone.core.music.MusicPlayer;
 import com.elongatedorange.ophone.core.online.Online;
 import com.elongatedorange.ophone.core.phone.CameraZoom;
+import com.elongatedorange.ophone.core.phone.FrameSink;
 import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.update.Installable;
 import java.util.Optional;
@@ -52,6 +54,21 @@ public interface PhoneContext {
     MusicPlayer music();
 
     Online online();
+
+    default ClipIndex clips() {
+        return ClipIndex.none();
+    }
+
+    default boolean startFrames(ImageRef.Feed feed, int width, int height, int fps, FrameSink frames) {
+        return false;
+    }
+
+    default void stopFrames() {
+    }
+
+    default long nanoTime() {
+        return System.nanoTime();
+    }
 
     default CameraZoom cameraZoom() {
         return CameraZoom.FIXED;

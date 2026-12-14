@@ -7,8 +7,10 @@ import com.elongatedorange.ophone.core.apps.duel.GamePicker;
 import com.elongatedorange.ophone.core.apps.maps.MapText;
 import com.elongatedorange.ophone.core.apps.messages.AttachMenu;
 import com.elongatedorange.ophone.core.apps.messages.LocationBubble;
+import com.elongatedorange.ophone.core.data.Clip;
 import com.elongatedorange.ophone.core.data.LoadOutcome;
 import com.elongatedorange.ophone.core.data.Photo;
+import com.elongatedorange.ophone.core.data.RollImport;
 import com.elongatedorange.ophone.core.duel.DuelKinds;
 import com.elongatedorange.ophone.core.duel.DuelView;
 import com.elongatedorange.ophone.core.duel.Duels;
@@ -18,7 +20,9 @@ import com.elongatedorange.ophone.core.maps.MapsStore;
 import com.elongatedorange.ophone.core.maps.Places;
 import com.elongatedorange.ophone.core.maps.WorldPos;
 import com.elongatedorange.ophone.core.online.ChatMessage;
+import com.elongatedorange.ophone.core.online.ClipShrink;
 import com.elongatedorange.ophone.core.online.Contacts;
+import com.elongatedorange.ophone.core.online.Groups;
 import com.elongatedorange.ophone.core.online.Locations;
 import com.elongatedorange.ophone.core.online.MessageStore;
 import com.elongatedorange.ophone.core.online.Messenger;
@@ -59,6 +63,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -75,13 +80,38 @@ public final class MessagesApp implements App {
     static final String LOCATION = "Location", LIVE_LOCATION = "Live location";
     static final String SAVED = "Saved to Maps.";
     static final String SHARING_LIVE = "Sharing live";
+    static final String NEW_GROUP = "New group", ADD_PEOPLE = "Add people", RENAME_GROUP = "Rename group";
+    static final String LEAVE_GROUP = "Leave group", CREATE = "Create", SAVE = "Save";
+    static final String VIDEO = "Video", CALL = "Call", SENDING = "Sending…";
+    static final String SAVE_TO_PHOTOS = "Save to Photos", SAVED_TO_PHOTOS = "Saved to Photos";
+    static final String NOT_SAVED = "Couldn't save";
+    static final String LEFT_GROUP = "You are no longer in this group.";
+    static final String PICK_TWO = "Pick at least two people.", GROUP_FAILED = "That didn't work. Try again.";
+    static final String NO_CONTACTS = "No contacts to add";
+    static final float CALL_X = 214, VIDEO_CALL_X = 262, HEADER_BUTTON_HALF = 24;
+    static final float NEW_GROUP_W = 130;
+    static final float GROUP_FIELD_Y = 126, GROUP_ROW_H = 48;
+    static final float GROUP_BUTTON_H = 48;
+    static final float GROUP_BUTTON_Y = Theme.SCREEN_H - Theme.HOME_BAR_H - 16 - GROUP_BUTTON_H;
+    static final float VIDEO_W = 292, VIDEO_H = 519, VIDEO_Y = 96, VIDEO_SAVE_Y = VIDEO_Y + VIDEO_H + 34;
+    static final float SAVE_PILL_W = 156, SAVE_PILL_H = 38;
+    private static final float SENDER_H = 18;
+    private static final int TICK_MILLIS = 50;
 
     @FunctionalInterface
     public interface PlaceOpener {
         void show(String dimension, int x, int z);
     }
 
-    enum Screen { LIST, THREAD, PICK_PHOTO, REPORT, DUEL }
+    enum Screen { LIST, THREAD, PICK_PHOTO, REPORT, DUEL, GROUP_FORM, VIDEO }
+
+    enum GroupForm { CREATE, ADD, RENAME }
+
+    private record PickItem(Photo photo, Clip clip) {
+        long at() {
+            return photo != null ? photo.takenAtMillis() : clip.takenAtMillis();
+        }
+    }
 
     static final long DELETE_CONFIRM_MILLIS = 5_000;
     static final String DELETE = "Delete conversation";
@@ -153,7 +183,19 @@ public final class MessagesApp implements App {
     private final Map<String, PhotoInfo> photoInfo = new HashMap<>();
     private final Set<UUID> reportedLoad = new HashSet<>();
 
-    private List<Photo> pickable = List.of();
+    private List<PickItem> pickable = List.of();
+    private BiConsumer<List<UUID>, Boolean> caller;
+    private GroupForm groupForm = GroupForm.CREATE;
+    private final TextField groupField = new TextField("Group name", Limits.GROUP_TITLE_MAX);
+    private final Set<UUID> picked = new LinkedHashSet<>();
+    private float groupScroll;
+    private boolean groupFailed, groupWaiting, leaveArmed;
+    private ChatMessage playing;
+    private ClipShrink.Shape playShape;
+    private int playTicks;
+    private boolean playPaused;
+    private String saveFor, saveNote;
+    private float saveX, saveY;
     private float pickScroll;
 
     private boolean menuOpen;
@@ -169,6 +211,8 @@ public final class MessagesApp implements App {
         @Override public void pickGame() { gamePicker.open(); }
 
         @Override public String share(AttachMenu.Kind kind) { return shareLocation(kind); }
+
+        @Override public boolean group() { return inGroup(); }
     });
     private final Map<String, Object> cards = new HashMap<>();
     private static final Object NO_CARD = new Object();
@@ -228,6 +272,19 @@ public final class MessagesApp implements App {
         reportField.y = REPORT_FIELD_Y;
         reportField.w = REPORT_W;
         reportField.h = REPORT_FIELD_H;
+        groupField.x = REPORT_X;
+        groupField.y = GROUP_FIELD_Y;
+        groupField.w = REPORT_W;
+        groupField.h = REPORT_FIELD_H;
+    }
+
+    public void setCaller(BiConsumer<List<UUID>, Boolean> caller) {
+        this.caller = caller;
+    }
+
+    @Override
+    public int screenDepth() {
+        return screen == Screen.LIST ? 0 : screen == Screen.THREAD ? 1 : 2;
     }
 
     @Override public String id() { return ID; }
@@ -422,12 +479,75 @@ public final class MessagesApp implements App {
         return online().status() == OnlineStatus.ONLINE;
     }
 
+    private Groups groups() {
+        return online().groups();
+    }
+
+    private boolean inGroup() {
+        return peer != null && groups().isGroup(peer);
+    }
+
+    private boolean leftGroup() {
+        MessageStore s = store();
+        return peer != null && !groups().isGroup(peer) && s != null
+                && s.thread(peer).stream().anyMatch(m -> m.sender() != null);
+    }
+
     private String nameOf(UUID who) {
+        Optional<S2C.Group> group = groups().find(who);
+        if (group.isPresent()) {
+            String title = clean(group.get().title()).strip();
+            return title.isEmpty() ? "Group" : title;
+        }
         String name = online().contacts().nameOf(who).map(n -> clean(n).strip()).orElse("");
         return name.isEmpty() ? ContactsApp.UNKNOWN_PLAYER : name;
     }
 
+    private String memberName(UUID who) {
+        String name = groups().memberName(peer, who).map(n -> clean(n).strip()).orElse("");
+        return name.isEmpty() ? nameOf(who) : name;
+    }
+
+    private static UUID senderOf(ChatMessage m) {
+        try {
+            return m.sender() == null ? null : UUID.fromString(m.sender());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private List<UUID> callTargets() {
+        if (peer == null) return List.of();
+        List<S2C.Contact> friends = online().contacts().friends();
+        Optional<S2C.Group> group = groups().find(peer);
+        if (group.isEmpty()) return List.of(peer);
+        List<UUID> out = new ArrayList<>();
+        for (S2C.GroupMember m : group.get().members()) {
+            if (out.size() < Limits.CALL_MAX_MEMBERS - 1
+                    && friends.stream().anyMatch(f -> m.uuid().equals(f.uuid()))) {
+                out.add(m.uuid());
+            }
+        }
+        return out;
+    }
+
+    private boolean canCall() {
+        return connected() && !readOnly() && !callTargets().isEmpty();
+    }
+
+    private void startCall(boolean video) {
+        if (!canCall()) return;
+        List<UUID> who = callTargets();
+        if (caller != null) {
+            caller.accept(who, video);
+        } else {
+            online().calls().start(who, video);
+            openApp.accept(CallApp.ID);
+        }
+    }
+
     private boolean readOnly() {
+        if (groups().isGroup(peer)) return false;
         List<S2C.Contact> friends = online().contacts().friends();
         boolean friend = friends.stream().anyMatch(c -> peer.equals(c.uuid()));
         return !friend && (connected() || !friends.isEmpty());
@@ -461,16 +581,30 @@ public final class MessagesApp implements App {
     private void show(Screen next) {
         compose.blur();
         reportField.blur();
+        groupField.blur();
         closeMenu();
         attach.close();
         gamePicker.close();
+        saveFor = null;
+        saveNote = null;
+        if (next != Screen.VIDEO) playing = null;
+        if (next != Screen.GROUP_FORM) {
+            groupField.clear();
+            picked.clear();
+            groupFailed = false;
+            groupWaiting = false;
+        }
         if (next != Screen.DUEL) duel = null;
         if (next == Screen.LIST) cardNotes.clear();
         if (next != Screen.REPORT) reportField.clear();
         if (next == Screen.REPORT || screen == Screen.REPORT) messenger().resetLastReport();
         if (next == Screen.LIST) compose.clear();
         if (next == Screen.PICK_PHOTO) {
-            pickable = ctx.photos().list();
+            List<PickItem> items = new ArrayList<>();
+            ctx.photos().list().forEach(photo -> items.add(new PickItem(photo, null)));
+            ctx.clips().list().forEach(clip -> items.add(new PickItem(null, clip)));
+            items.sort(Comparator.comparingLong(PickItem::at).reversed());
+            pickable = items;
             pickScroll = 0;
         }
         screen = next;
@@ -557,13 +691,16 @@ public final class MessagesApp implements App {
             if (screen != Screen.LIST || compose.focused()) show(Screen.LIST);
             return;
         }
-        if (screen != Screen.LIST && readOnly()) {
+        boolean composingGroup = screen == Screen.GROUP_FORM && groupForm == GroupForm.CREATE;
+        if (screen != Screen.LIST && !composingGroup && readOnly()) {
             if (screen == Screen.PICK_PHOTO) show(Screen.THREAD);
             compose.blur();
             attach.close();
             gamePicker.close();
         }
         if (screen == Screen.DUEL && (duel == null || duel.closed())) show(Screen.THREAD);
+        if (screen == Screen.VIDEO && playing == null) show(Screen.THREAD);
+        if (screen == Screen.GROUP_FORM) syncGroupForm();
         syncOpenDuel();
         if (deleteArmedAt != Long.MIN_VALUE && !deleteArmed()) deleteArmedAt = Long.MIN_VALUE;
         if (screen == Screen.THREAD && open && !paused) {
@@ -580,7 +717,7 @@ public final class MessagesApp implements App {
         if (screen == Screen.LIST) {
             Contacts contacts = online().contacts();
             ListKey key = new ListKey(s, s.version(), contacts.friends(), contacts.incoming(), contacts.outgoing(),
-                    contacts.blocked(), duels().version());
+                    contacts.blocked(), duels().version(), groups().version());
             if (!key.equals(shownList)) rebuildRows(s, key);
         } else {
             reportLoadProblem(s, peer);
@@ -588,7 +725,7 @@ public final class MessagesApp implements App {
     }
 
     private record ListKey(MessageStore store, long version, List<S2C.Contact> friends, List<S2C.Contact> incoming,
-                           List<S2C.Contact> outgoing, List<S2C.Contact> blocked, long games) {}
+                           List<S2C.Contact> outgoing, List<S2C.Contact> blocked, long games, long groups) {}
 
     private void reportLoadProblem(MessageStore s, UUID who) {
         if (who == null || reportedLoad.contains(who)) return;
@@ -608,6 +745,11 @@ public final class MessagesApp implements App {
             activity.merge(games.get(i).peer(), games.get(i).lastAt(), Math::max);
         }
         listed.addAll(s.threads());
+        Map<UUID, S2C.Group> grouped = new HashMap<>();
+        for (S2C.Group g : groups().list()) {
+            grouped.put(g.id(), g);
+            listed.add(g.id());
+        }
         for (UUID p : listed) {
             List<ChatMessage> messages = s.thread(p);
             if (!messages.isEmpty()) activity.merge(p, messages.getLast().at(), Math::max);
@@ -622,16 +764,24 @@ public final class MessagesApp implements App {
             List<ChatMessage> messages = s.thread(p);
             ChatMessage last = messages.isEmpty() ? null : messages.getLast();
             DuelView game = latestGame(p);
+            S2C.Group group = grouped.get(p);
             String preview = game != null && (last == null || game.lastAt() >= last.at())
                     ? DuelKinds.title(game.kind()) + " · " + DuelBubble.status(game, nameOf(p))
+                    : last == null ? group.members().size() + " members"
                     : last.card() != null ? (place(last) instanceof Card.LiveStart ? LIVE_LOCATION : LOCATION)
+                    : last.video() ? VIDEO
                     : last.text().isEmpty() ? PHOTO : clean(last.text());
-            threadRows.add(new ThreadRow(p, nameOf(p), preview, s.unread(p) > 0 || gameWaits(p)));
+            UUID from = last == null || group == null ? null : senderOf(last);
+            if (from != null) {
+                String who = groups().memberName(p, from).map(n -> clean(n).strip()).orElse("");
+                if (!who.isEmpty()) preview = who + ": " + preview;
+            }
+            threadRows.add(new ThreadRow(p, nameOf(p), preview, s.unread(p) > 0 || gameWaits(p), group != null));
         }
         listRows.clear();
         listRows.addAll(threadRows);
         shownList = new ListKey(s, s.version(), key.friends(), key.incoming(), key.outgoing(), key.blocked(),
-                key.games());
+                key.games(), key.groups());
     }
 
     public static String clean(String s) {
@@ -722,7 +872,8 @@ public final class MessagesApp implements App {
             refusal = AttachMenu.NO_WORLD;
         } else if (!connected()) {
             refusal = AttachMenu.OFFLINE;
-        } else if (peer == null || online().contacts().friends().stream().noneMatch(f -> peer.equals(f.uuid()))) {
+        } else if (peer == null || inGroup()
+                || online().contacts().friends().stream().noneMatch(f -> peer.equals(f.uuid()))) {
             refusal = AttachMenu.NOT_CONTACT;
         } else if (!shareable(at)) {
             refusal = AttachMenu.NOT_SHAREABLE;
@@ -853,11 +1004,273 @@ public final class MessagesApp implements App {
             case PICK_PHOTO -> drawPicker(c);
             case REPORT -> drawReport(c);
             case DUEL -> duel.draw(c);
+            case GROUP_FORM -> drawGroupForm(c);
+            case VIDEO -> drawVideo(c);
         }
+    }
+
+    @Override
+    public void tick() {
+        if (screen == Screen.VIDEO && open && !paused && !playPaused && playShape != null) playTicks++;
+    }
+
+    private List<S2C.Contact> candidates() {
+        List<S2C.Contact> friends = online().contacts().friends();
+        if (groupForm != GroupForm.ADD) return friends;
+        return friends.stream().filter(f -> f.uuid() != null && !groups().has(peer, f.uuid())).toList();
+    }
+
+    private void openGroupForm(GroupForm form) {
+        String current = form == GroupForm.RENAME ? nameOf(peer) : "";
+        groupForm = form;
+        show(Screen.GROUP_FORM);
+        groupScroll = 0;
+        groupField.setValue(current);
+    }
+
+    private boolean groupReady() {
+        boolean titled = Groups.validTitle(groupField.value().strip());
+        return connected() && !groupWaiting && titled && (groupForm == GroupForm.RENAME || picked.size() >= 2);
+    }
+
+    private void syncGroupForm() {
+        if (groupForm != GroupForm.CREATE) {
+            if (!inGroup()) show(Screen.LIST);
+            return;
+        }
+        if (!groupWaiting) return;
+        Contacts.RequestOutcome outcome = groups().lastCreate();
+        if (outcome == Contacts.RequestOutcome.FAILED) {
+            groupWaiting = false;
+            groupFailed = true;
+            groups().resetLastCreate();
+        } else if (outcome == Contacts.RequestOutcome.SENT) {
+            UUID made = groups().made().orElse(null);
+            if (made != null && groups().isGroup(made)) {
+                groups().resetLastCreate();
+                showThread(made);
+            }
+        }
+    }
+
+    private float groupListTop() {
+        return groupForm == GroupForm.ADD ? GROUP_FIELD_Y : GROUP_FIELD_Y + REPORT_FIELD_H + 34;
+    }
+
+    private float groupListBottom() {
+        return groupForm == GroupForm.ADD ? PICK_BOTTOM : GROUP_BUTTON_Y - 34;
+    }
+
+    private void drawGroupForm(Canvas c) {
+        drawBack(c, groupForm == GroupForm.CREATE ? title() : "Back");
+        String head = groupForm == GroupForm.CREATE ? NEW_GROUP : groupForm == GroupForm.ADD ? ADD_PEOPLE
+                : RENAME_GROUP;
+        c.text(head, 20, HEADER_Y, HEADER_SIZE, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
+        if (groupForm != GroupForm.ADD) groupField.draw(c);
+        if (groupForm != GroupForm.RENAME) {
+            List<S2C.Contact> people = candidates();
+            float top = groupListTop(), bottom = groupListBottom();
+            if (groupForm == GroupForm.CREATE) {
+                c.text("People", REPORT_X, top - 24, CAPTION_SIZE, FontWeight.SEMIBOLD, Theme.TEXT_DIM, Align.LEFT);
+            }
+            if (people.isEmpty()) {
+                c.text(NO_CONTACTS, Theme.SCREEN_W / 2f, top + 40, 17, FontWeight.REGULAR, Theme.TEXT_DIM,
+                        Align.CENTER);
+            }
+            float most = Math.max(0, people.size() * GROUP_ROW_H - (bottom - top));
+            groupScroll = Math.max(0, Math.min(most, groupScroll));
+            c.pushClip(0, top, Theme.SCREEN_W, bottom - top);
+            for (int i = 0; i < people.size(); i++) {
+                float y = top + i * GROUP_ROW_H - groupScroll;
+                if (y + GROUP_ROW_H <= top || y >= bottom) continue;
+                S2C.Contact person = people.get(i);
+                boolean on = picked.contains(person.uuid());
+                c.text(ellipsize(c, nameOf(person.uuid()), NAME_SIZE, FontWeight.REGULAR, REPORT_W - 70), REPORT_X,
+                        y + (GROUP_ROW_H - NAME_SIZE) / 2, NAME_SIZE, FontWeight.REGULAR, Theme.TEXT, Align.LEFT);
+                float right = REPORT_X + REPORT_W;
+                if (groupForm == GroupForm.ADD) {
+                    c.text("Add", right, y + (GROUP_ROW_H - NAME_SIZE) / 2, NAME_SIZE, FontWeight.SEMIBOLD,
+                            connected() ? Theme.ACCENT : Theme.TEXT_DIM, Align.RIGHT);
+                } else {
+                    float d = 22, cy = y + (GROUP_ROW_H - d) / 2;
+                    c.fillRoundRect(right - d, cy, d, d, d / 2, on ? Theme.ACCENT : TILE_COLOUR);
+                    if (on) c.fillRoundRect(right - d + 7, cy + 7, d - 14, d - 14, (d - 14) / 2, Theme.TEXT);
+                }
+                c.fillRect(REPORT_X, y + GROUP_ROW_H - 1, REPORT_W, 1, SEPARATOR);
+            }
+            c.popClip();
+        }
+        if (groupForm == GroupForm.ADD) return;
+        String note = groupFailed ? GROUP_FAILED : groupForm == GroupForm.CREATE && picked.size() < 2 ? PICK_TWO
+                : !connected() ? ContactsApp.OFFLINE : "";
+        c.text(note, Theme.SCREEN_W / 2f, GROUP_BUTTON_Y - 26, CAPTION_SIZE, FontWeight.REGULAR,
+                groupFailed ? Theme.DANGER : Theme.TEXT_DIM, Align.CENTER);
+        boolean ready = groupReady();
+        c.fillRoundRect(REPORT_X, GROUP_BUTTON_Y, REPORT_W, GROUP_BUTTON_H, 14, ready ? Theme.ACCENT : Theme.SURFACE);
+        c.text(groupForm == GroupForm.CREATE ? CREATE : SAVE, Theme.SCREEN_W / 2f,
+                GROUP_BUTTON_Y + (GROUP_BUTTON_H - NAME_SIZE) / 2, NAME_SIZE, FontWeight.SEMIBOLD,
+                ready ? Theme.TEXT : Theme.TEXT_DIM, Align.CENTER);
+    }
+
+    private boolean tapGroupForm(float x, float y) {
+        if (groupForm != GroupForm.ADD && groupField.onTap(x, y)) return true;
+        groupField.blur();
+        if (groupForm != GroupForm.ADD && y >= GROUP_BUTTON_Y && y < GROUP_BUTTON_Y + GROUP_BUTTON_H
+                && x >= REPORT_X && x < REPORT_X + REPORT_W) {
+            submitGroupForm();
+            return true;
+        }
+        if (groupForm == GroupForm.RENAME) return false;
+        float top = groupListTop(), bottom = groupListBottom();
+        if (y < top || y >= bottom) return false;
+        List<S2C.Contact> people = candidates();
+        int i = (int) Math.floor((y - top + groupScroll) / GROUP_ROW_H);
+        if (i < 0 || i >= people.size()) return false;
+        UUID who = people.get(i).uuid();
+        if (groupForm == GroupForm.ADD) {
+            if (connected() && groups().add(peer, who)) show(Screen.THREAD);
+        } else if (!picked.remove(who) && picked.size() < Limits.GROUP_MEMBERS_MAX - 1) {
+            picked.add(who);
+        }
+        groupFailed = false;
+        return true;
+    }
+
+    private void submitGroupForm() {
+        if (!groupReady()) return;
+        String title = groupField.value().strip();
+        if (groupForm == GroupForm.RENAME) {
+            if (groups().rename(peer, title)) show(Screen.THREAD);
+            else groupFailed = true;
+            return;
+        }
+        groupFailed = false;
+        groups().resetLastCreate();
+        if (groups().create(title, List.copyOf(picked))) {
+            groupWaiting = true;
+        } else {
+            groupFailed = true;
+        }
+    }
+
+    private String clipKey(ChatMessage m) {
+        return "msg:" + peer + "/" + m.videoFile();
+    }
+
+    private void openVideo(ChatMessage m) {
+        MessageStore s = store();
+        Optional<Path> path = s == null ? Optional.empty() : s.videoPath(peer, m.videoFile());
+        if (path.isEmpty()) return;
+        Path file = path.get();
+        show(Screen.VIDEO);
+        playing = m;
+        playShape = null;
+        playTicks = 0;
+        playPaused = false;
+        ctx.background(() -> ClipShrink.shape(file).orElse(null), shape -> {
+            if (playing == m) playShape = shape.orElse(null);
+        });
+    }
+
+    private long playedMillis() {
+        return playShape == null ? 0 : ((long) playTicks * TICK_MILLIS) % playShape.millis();
+    }
+
+    private void drawVideo(Canvas c) {
+        c.fillRect(0, 0, Theme.SCREEN_W, Theme.SCREEN_H, 0xFF000000);
+        drawBack(c, "Back");
+        float x = (Theme.SCREEN_W - VIDEO_W) / 2;
+        long played = playedMillis();
+        int frame = playShape == null ? 0
+                : (int) Math.min(playShape.frames() - 1, played * playShape.frames() / playShape.millis());
+        c.image(new ImageRef.Clip(clipKey(playing), frame), x, VIDEO_Y, VIDEO_W, VIDEO_H, 14);
+        if (playPaused) drawPlayBadge(c, Theme.SCREEN_W / 2f, VIDEO_Y + VIDEO_H / 2);
+        float barY = VIDEO_Y + VIDEO_H + 12;
+        c.fillRoundRect(x, barY, VIDEO_W, 3, 1.5f, 0x33FFFFFF);
+        if (playShape != null) {
+            c.fillRoundRect(x, barY, Math.max(3, VIDEO_W * played / playShape.millis()), 3, 1.5f, Theme.TEXT);
+        }
+        c.text(saveNote != null ? saveNote : SAVE_TO_PHOTOS, Theme.SCREEN_W / 2f, VIDEO_SAVE_Y, NAME_SIZE,
+                FontWeight.SEMIBOLD, saveNote != null ? Theme.TEXT_DIM : Theme.ACCENT, Align.CENTER);
+    }
+
+    private static void drawPlayBadge(Canvas c, float cx, float cy) {
+        float r = 22;
+        c.fillRoundRect(cx - r, cy - r, 2 * r, 2 * r, r, 0xB0000000);
+        for (int i = 0; i < 8; i++) {
+            float half = 9f * (8 - i) / 8;
+            c.fillRect(cx - 5 + i * 1.75f, cy - half, 1.85f, 2 * half, Theme.TEXT);
+        }
+    }
+
+    private boolean tapVideo(float x, float y) {
+        if (y >= VIDEO_SAVE_Y - 12 && y < VIDEO_SAVE_Y + NAME_SIZE + 14) {
+            if (saveNote == null && playing != null) saveToRoll(playing);
+            return true;
+        }
+        if (y >= VIDEO_Y && y < VIDEO_Y + VIDEO_H) {
+            playPaused = !playPaused;
+            return true;
+        }
+        return false;
+    }
+
+    private void saveToRoll(ChatMessage m) {
+        MessageStore s = store();
+        if (s == null || peer == null) return;
+        Optional<Path> video = m.video() ? s.videoPath(peer, m.videoFile()) : Optional.empty();
+        Optional<Path> photo = m.video() ? Optional.empty() : s.photoPath(peer, m.photoFile());
+        if (video.isEmpty() && photo.isEmpty()) {
+            saveNote = NOT_SAVED;
+            return;
+        }
+        saveNote = "Saving…";
+        long now = clock.millis();
+        ctx.background(() -> video.isPresent() ? RollImport.clip(ctx.clips(), video.get(), now)
+                        : RollImport.photo(ctx.photos(), photo.get()),
+                done -> saveNote = done.orElse(false) ? SAVED_TO_PHOTOS : NOT_SAVED);
+    }
+
+    private float pillX() {
+        return Math.max(MARGIN, Math.min(Theme.SCREEN_W - MARGIN - SAVE_PILL_W, saveX - SAVE_PILL_W / 2));
+    }
+
+    private float pillY() {
+        return Math.max(viewTop + 4, Math.min(VIEW_BOTTOM - SAVE_PILL_H - 4, saveY - SAVE_PILL_H - 6));
+    }
+
+    private void drawSavePill(Canvas c) {
+        float x = pillX(), y = pillY();
+        c.fillRoundRect(x - 1, y - 1, SAVE_PILL_W + 2, SAVE_PILL_H + 2, SAVE_PILL_H / 2 + 1, 0xFF48484A);
+        c.fillRoundRect(x, y, SAVE_PILL_W, SAVE_PILL_H, SAVE_PILL_H / 2, 0xFF2C2C2E);
+        c.text(saveNote != null ? saveNote : SAVE_TO_PHOTOS, x + SAVE_PILL_W / 2, y + (SAVE_PILL_H - PREVIEW_SIZE) / 2,
+                PREVIEW_SIZE, FontWeight.SEMIBOLD, saveNote != null ? Theme.TEXT_DIM : Theme.ACCENT, Align.CENTER);
+    }
+
+    @Override
+    public boolean onAltTap(float x, float y) {
+        sync();
+        if (!gateAllows() || screen != Screen.THREAD || menuOpen || attach.isOpen() || gamePicker.isOpen()) {
+            return false;
+        }
+        saveFor = null;
+        saveNote = null;
+        if (y < viewTop || y >= VIEW_BOTTOM) return false;
+        for (Bubble b : bubbles) {
+            if (b.contains(x, y) && b.photo != null && b.photo.ref() != null && b.m.photoFile() != null) {
+                saveFor = b.m.id();
+                saveX = x;
+                saveY = y;
+                return true;
+            }
+        }
+        return false;
     }
 
     private void drawList(Canvas c) {
         c.text(title(), 20, TITLE_Y, TITLE_SIZE, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
+        c.text(NEW_GROUP, Theme.SCREEN_W - 20, TITLE_Y + 10, OFFLINE_SIZE, FontWeight.SEMIBOLD,
+                connected() ? Theme.ACCENT : Theme.TEXT_DIM, Align.RIGHT);
         if (!connected()) {
             c.text(ContactsApp.OFFLINE, 20, LIST_OFFLINE_Y, OFFLINE_SIZE, FontWeight.REGULAR, Theme.TEXT_DIM,
                     Align.LEFT);
@@ -879,8 +1292,22 @@ public final class MessagesApp implements App {
                 Theme.SCREEN_W - 2 * PAD - 2 * StatusDot.ROOM);
         c.text(name, Theme.SCREEN_W / 2f, HEADER_Y, HEADER_SIZE, FontWeight.SEMIBOLD, Theme.TEXT, Align.CENTER);
         float nameW = c.textWidth(name, HEADER_SIZE, FontWeight.SEMIBOLD);
-        StatusDot.draw(c, Theme.SCREEN_W / 2f - nameW / 2 - StatusDot.ROOM / 2 - 2, HEADER_Y + HEADER_SIZE / 2 + 1,
-                availability(peer));
+        boolean group = inGroup();
+        if (!group) {
+            StatusDot.draw(c, Theme.SCREEN_W / 2f - nameW / 2 - StatusDot.ROOM / 2 - 2,
+                    HEADER_Y + HEADER_SIZE / 2 + 1, availability(peer));
+        }
+        if (canCall()) {
+            c.text(CALL, CALL_X, TITLE_Y + 2, OFFLINE_SIZE, FontWeight.SEMIBOLD, Theme.ACCENT, Align.CENTER);
+            c.text(VIDEO, VIDEO_CALL_X, TITLE_Y + 2, OFFLINE_SIZE, FontWeight.SEMIBOLD, Theme.ACCENT, Align.CENTER);
+        }
+        if (group && connected() && !gameStartFailed) {
+            List<String> names = new ArrayList<>();
+            groups().find(peer).ifPresent(g -> g.members().forEach(m -> names.add(memberName(m.uuid()))));
+            c.text(ellipsize(c, String.join(", ", names), CAPTION_SIZE, FontWeight.REGULAR,
+                            Theme.SCREEN_W - 2 * PAD), Theme.SCREEN_W / 2f, THREAD_OFFLINE_Y, CAPTION_SIZE,
+                    FontWeight.REGULAR, Theme.TEXT_DIM, Align.CENTER);
+        }
         if (gameStartFailed) {
             c.text(DuelScreen.COULD_NOT_START, Theme.SCREEN_W / 2f, THREAD_OFFLINE_Y, OFFLINE_SIZE,
                     FontWeight.REGULAR, Theme.DANGER, Align.CENTER);
@@ -897,9 +1324,10 @@ public final class MessagesApp implements App {
             if (b.y + b.h > viewTop && b.y < VIEW_BOTTOM) b.draw(c);
         }
         c.popClip();
+        if (saveFor != null) drawSavePill(c);
         MenuDots.draw(c, MENU_BUTTON_X + MENU_BUTTON_W / 2, TITLE_Y + 8, Theme.ACCENT);
         if (readOnly()) {
-            c.text(NO_LONGER_CONTACTS, Theme.SCREEN_W / 2f, COMPOSE_Y + (CONTROL_H - OFFLINE_SIZE) / 2,
+            c.text(leftGroup() ? LEFT_GROUP : NO_LONGER_CONTACTS, Theme.SCREEN_W / 2f, COMPOSE_Y + (CONTROL_H - OFFLINE_SIZE) / 2,
                     OFFLINE_SIZE, FontWeight.REGULAR, Theme.TEXT_DIM, Align.CENTER);
         } else {
             drawCompose(c);
@@ -936,6 +1364,8 @@ public final class MessagesApp implements App {
     }
 
     private List<String> menuItems() {
+        if (inGroup()) return List.of("add", "rename", "leave");
+        if (leftGroup()) return List.of("delete");
         return readOnly() ? List.of("report", "block", "delete") : List.of("delete");
     }
 
@@ -945,6 +1375,7 @@ public final class MessagesApp implements App {
 
     private void closeMenu() {
         menuOpen = false;
+        leaveArmed = false;
         blockArmed = false;
         deleteArmedAt = Long.MIN_VALUE;
     }
@@ -958,11 +1389,15 @@ public final class MessagesApp implements App {
             String label = switch (item) {
                 case "report" -> "Report";
                 case "block" -> blockArmed ? "Block?" : "Block";
+                case "add" -> ADD_PEOPLE;
+                case "rename" -> RENAME_GROUP;
+                case "leave" -> leaveArmed ? LEAVE_GROUP + "?" : LEAVE_GROUP;
                 default -> deleteArmed() ? DELETE + "?" : DELETE;
             };
             boolean on = item.equals("delete") || connected();
+            boolean plain = item.equals("add") || item.equals("rename");
             c.text(label, MENU_X + PAD, y + (MENU_ITEM_H - NAME_SIZE) / 2, NAME_SIZE, FontWeight.REGULAR,
-                    on ? Theme.DANGER : Theme.TEXT_DIM, Align.LEFT);
+                    !on ? Theme.TEXT_DIM : plain ? Theme.TEXT : Theme.DANGER, Align.LEFT);
             if (i > 0) c.fillRect(MENU_X + PAD, y, MENU_W - 2 * PAD, 1, SEPARATOR);
         }
     }
@@ -977,7 +1412,24 @@ public final class MessagesApp implements App {
         String item = items.get(i);
         if (!item.equals("block")) blockArmed = false;
         if (!item.equals("delete")) deleteArmedAt = Long.MIN_VALUE;
+        if (!item.equals("leave")) leaveArmed = false;
         switch (item) {
+            case "add" -> {
+                if (connected()) openGroupForm(GroupForm.ADD);
+            }
+            case "rename" -> {
+                if (connected()) openGroupForm(GroupForm.RENAME);
+            }
+            case "leave" -> {
+                if (!connected()) return true;
+                if (!leaveArmed) {
+                    leaveArmed = true;
+                } else if (groups().leave(peer)) {
+                    MessageStore s = store();
+                    if (s != null) s.deleteThread(peer);
+                    show(Screen.LIST);
+                }
+            }
             case "report" -> {
                 if (connected()) show(Screen.REPORT);
             }
@@ -1058,10 +1510,20 @@ public final class MessagesApp implements App {
             }
         }
         float cy = 0;
+        boolean group = inGroup() || leftGroup();
+        String lastSender = null;
         for (ChatMessage m : withGames(messages)) {
             Bubble b = new Bubble(m);
             b.top = cy;
             float w = 0;
+            if (group && !m.mine() && m.sender() != null && !m.sender().equals(lastSender)) {
+                UUID from = senderOf(m);
+                b.sender = from == null ? ContactsApp.UNKNOWN_PLAYER : memberName(from);
+                b.head = SENDER_H;
+                cy += SENDER_H;
+                w = Math.min(BUBBLE_MAX_W, c.textWidth(b.sender, CAPTION_SIZE, FontWeight.SEMIBOLD) + 8);
+            }
+            lastSender = m.mine() ? null : m.sender();
             Card place = place(m);
             DuelView game = threadGames.get(m);
             if (game != null) {
@@ -1086,7 +1548,7 @@ public final class MessagesApp implements App {
                 float[] size = b.photo.boxSize();
                 b.photoW = size[0];
                 b.photoH = size[1];
-                w = b.photoW;
+                w = Math.max(w, b.photoW);
                 cy += b.photoH;
                 if (!m.text().isEmpty()) cy += PHOTO_TEXT_GAP;
             }
@@ -1099,6 +1561,10 @@ public final class MessagesApp implements App {
             if (m.mine() && m.status() == ChatMessage.Status.FAILED) {
                 b.caption = readOnly || m.card() != null || messenger().photoUnsendable(m.id()) ? NOT_SENT_FINAL
                         : NOT_SENT;
+                cy += CAPTION_H;
+            } else if (m.mine() && m.video() && m.status() == ChatMessage.Status.SENDING) {
+                b.caption = SENDING;
+                b.captionDim = true;
                 cy += CAPTION_H;
             }
             b.h = cy - b.top;
@@ -1210,7 +1676,7 @@ public final class MessagesApp implements App {
 
     private void drawPicker(Canvas c) {
         drawBack(c, "Back");
-        c.text("Choose a photo", 20, HEADER_Y, HEADER_SIZE, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
+        c.text("Choose a photo or video", 20, HEADER_Y, HEADER_SIZE, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
         if (pickable.isEmpty()) {
             c.text("No photos yet", Theme.SCREEN_W / 2f, 360, 17, FontWeight.REGULAR, Theme.TEXT_DIM, Align.CENTER);
             return;
@@ -1219,7 +1685,14 @@ public final class MessagesApp implements App {
         for (int i = 0; i < pickable.size(); i++) {
             float x = cellX(i), y = cellY(i);
             if (y + PhotosApp.CELL_H > PICK_GRID_Y && y < PICK_BOTTOM) {
-                c.image(new ImageRef.Photo(pickable.get(i).id()), x, y, PhotosApp.CELL_W, PhotosApp.CELL_H, 6);
+                PickItem item = pickable.get(i);
+                String id = item.photo() != null ? item.photo().id() : item.clip().id();
+                c.image(new ImageRef.Photo(id), x, y, PhotosApp.CELL_W, PhotosApp.CELL_H, 6);
+                if (item.clip() != null) {
+                    c.fillRoundRect(x + PhotosApp.CELL_W - 40, y + PhotosApp.CELL_H - 24, 36, 20, 10, 0xB0000000);
+                    c.text(item.clip().length(), x + PhotosApp.CELL_W - 22, y + PhotosApp.CELL_H - 20, 12,
+                            FontWeight.SEMIBOLD, Theme.TEXT, Align.CENTER);
+                }
             }
         }
         c.popClip();
@@ -1244,7 +1717,13 @@ public final class MessagesApp implements App {
         sync();
         gameStartFailed = false;
         if (!gateAllows()) return onboarding.onTap(x, y);
-        if (screen == Screen.LIST) return list.onTap(x, y);
+        if (screen == Screen.LIST) {
+            if (x >= Theme.SCREEN_W - NEW_GROUP_W && y >= TITLE_Y - 8 && y < TITLE_Y + 40) {
+                if (connected()) openGroupForm(GroupForm.CREATE);
+                return true;
+            }
+            return list.onTap(x, y);
+        }
         if (screen == Screen.THREAD && attach.isOpen()) return attach.onTap(x, y);
         if (screen == Screen.THREAD && gamePicker.isOpen()) return gamePicker.onTap(x, y);
         if (screen == Screen.THREAD && menuOpen) return tapMenu(x, y);
@@ -1256,11 +1735,36 @@ public final class MessagesApp implements App {
             case THREAD -> tapThread(x, y);
             case REPORT -> tapReport(x, y);
             case DUEL -> duel.onTap(x, y);
+            case GROUP_FORM -> tapGroupForm(x, y);
+            case VIDEO -> tapVideo(x, y);
             default -> tapPicker(x, y);
         };
     }
 
     private boolean tapThread(float x, float y) {
+        if (saveFor != null) {
+            boolean onPill = x >= pillX() && x < pillX() + SAVE_PILL_W && y >= pillY() && y < pillY() + SAVE_PILL_H;
+            MessageStore s = store();
+            ChatMessage target = s == null ? null
+                    : s.thread(peer).stream().filter(m -> m.id().equals(saveFor)).findFirst().orElse(null);
+            if (onPill && saveNote == null && target != null) {
+                saveToRoll(target);
+            } else {
+                saveFor = null;
+                saveNote = null;
+            }
+            return true;
+        }
+        if (y >= BACK_TOP && y < BACK_BOTTOM && canCall()) {
+            if (Math.abs(x - CALL_X) < HEADER_BUTTON_HALF) {
+                startCall(false);
+                return true;
+            }
+            if (Math.abs(x - VIDEO_CALL_X) < HEADER_BUTTON_HALF) {
+                startCall(true);
+                return true;
+            }
+        }
         if (x >= MENU_BUTTON_X && x < MENU_BUTTON_X + MENU_BUTTON_W && y >= BACK_TOP && y < BACK_BOTTOM) {
             compose.blur();
             menuOpen = true;
@@ -1301,6 +1805,8 @@ public final class MessagesApp implements App {
                 if (!readOnly && m.mine() && m.status() == ChatMessage.Status.FAILED
                         && !messenger().photoUnsendable(m.id())) {
                     messenger().retry(peer, m.id());
+                } else if (m.video() && y >= b.y + b.head && y < b.y + b.head + b.photoH) {
+                    openVideo(m);
                 }
                 return true;
             }
@@ -1313,7 +1819,9 @@ public final class MessagesApp implements App {
         for (int i = 0; i < pickable.size(); i++) {
             float cx = cellX(i), cy = cellY(i);
             if (x >= cx && x < cx + PhotosApp.CELL_W && y >= cy && y < cy + PhotosApp.CELL_H) {
-                messenger().sendPhoto(peer, pickable.get(i).id());
+                PickItem item = pickable.get(i);
+                if (item.photo() != null) messenger().sendPhoto(peer, item.photo().id());
+                else messenger().sendVideo(peer, item.clip().id());
                 pinned = true;
                 show(Screen.THREAD);
                 return true;
@@ -1346,8 +1854,12 @@ public final class MessagesApp implements App {
                 pinned = scrollTop >= maxScroll;
                 return true;
             }
-            case REPORT, DUEL -> {
+            case REPORT, DUEL, VIDEO -> {
                 return false;
+            }
+            case GROUP_FORM -> {
+                groupScroll = Math.max(0, groupScroll - amount);
+                return true;
             }
             default -> {
                 pickScroll = Math.max(0, Math.min(pickMaxScroll(), pickScroll - amount));
@@ -1357,7 +1869,12 @@ public final class MessagesApp implements App {
     }
 
     private boolean typing() {
-        return (screen == Screen.THREAD && compose.focused()) || (screen == Screen.REPORT && reportField.focused());
+        return (screen == Screen.THREAD && compose.focused()) || (screen == Screen.REPORT && reportField.focused())
+                || (screen == Screen.GROUP_FORM && groupField.focused());
+    }
+
+    private TextField typingField() {
+        return screen == Screen.REPORT ? reportField : screen == Screen.GROUP_FORM ? groupField : compose;
     }
 
     @Override
@@ -1368,7 +1885,7 @@ public final class MessagesApp implements App {
     @Override
     public boolean onChar(char ch) {
         if (!typing()) return false;
-        (screen == Screen.REPORT ? reportField : compose).type(ch);
+        typingField().type(ch);
         return true;
     }
 
@@ -1376,9 +1893,10 @@ public final class MessagesApp implements App {
     public boolean onKey(PhoneKey key, boolean down) {
         if (!typing()) return false;
         boolean report = screen == Screen.REPORT;
-        if (down && key == PhoneKey.BACKSPACE) (report ? reportField : compose).backspace();
+        if (down && key == PhoneKey.BACKSPACE) typingField().backspace();
         if (down && key == PhoneKey.ENTER) {
             if (report) sendReport();
+            else if (screen == Screen.GROUP_FORM) submitGroupForm();
             else send();
         }
         return true;
@@ -1386,9 +1904,15 @@ public final class MessagesApp implements App {
 
     @Override
     public boolean onBack() {
-        if (compose.focused() || reportField.focused()) {
+        if (compose.focused() || reportField.focused() || groupField.focused()) {
             compose.blur();
             reportField.blur();
+            groupField.blur();
+            return true;
+        }
+        if (saveFor != null) {
+            saveFor = null;
+            saveNote = null;
             return true;
         }
         if (menuOpen) {
@@ -1410,8 +1934,9 @@ public final class MessagesApp implements App {
 
     private void goBack() {
         if (screen == Screen.DUEL && duel != null && duel.duelId() != null && duel.abandonSetup()) return;
-        show(screen == Screen.PICK_PHOTO || screen == Screen.REPORT || screen == Screen.DUEL ? Screen.THREAD
-                : Screen.LIST);
+        boolean inner = screen == Screen.PICK_PHOTO || screen == Screen.REPORT || screen == Screen.DUEL
+                || screen == Screen.VIDEO || (screen == Screen.GROUP_FORM && groupForm != GroupForm.CREATE);
+        show(inner ? Screen.THREAD : Screen.LIST);
     }
 
     private record TextBlock(List<String> lines, float width, float height) {}
@@ -1440,6 +1965,9 @@ public final class MessagesApp implements App {
         TextBlock text;
         float textTop;
         String caption;
+        boolean captionDim;
+        String sender;
+        float head;
         LocationBubble.View card;
         DuelBubble.View duel;
         String dimension;
@@ -1461,17 +1989,22 @@ public final class MessagesApp implements App {
             float right = Theme.SCREEN_W - MARGIN;
             if (card != null) LocationBubble.draw(c, x, y, card);
             if (duel != null) DuelBubble.draw(c, x, y, duel, miniBoard(duel.duel().kind()));
+            if (sender != null) {
+                c.text(sender, MARGIN + 4, y + 2, CAPTION_SIZE, FontWeight.SEMIBOLD, Theme.TEXT_DIM, Align.LEFT);
+            }
             if (photo != null) {
                 float px = m.mine() ? right - photoW : MARGIN;
+                float py = y + head;
                 if (photo == PhotoInfo.UNAVAILABLE) {
-                    c.fillRoundRect(px, y, photoW, photoH, PHOTO_RADIUS, TILE_COLOUR);
-                    c.text(PHOTO_UNAVAILABLE, px + photoW / 2, y + (photoH - PREVIEW_SIZE) / 2, PREVIEW_SIZE,
+                    c.fillRoundRect(px, py, photoW, photoH, PHOTO_RADIUS, TILE_COLOUR);
+                    c.text(PHOTO_UNAVAILABLE, px + photoW / 2, py + (photoH - PREVIEW_SIZE) / 2, PREVIEW_SIZE,
                             FontWeight.REGULAR, Theme.TEXT_DIM, Align.CENTER);
                 } else if (photo == PhotoInfo.PENDING) {
-                    c.fillRoundRect(px, y, photoW, photoH, PHOTO_RADIUS, TILE_COLOUR);
+                    c.fillRoundRect(px, py, photoW, photoH, PHOTO_RADIUS, TILE_COLOUR);
                 } else {
-                    c.image(photo.ref(), px, y, photoW, photoH, PHOTO_RADIUS);
+                    c.image(photo.ref(), px, py, photoW, photoH, PHOTO_RADIUS);
                 }
+                if (m.video()) drawPlayBadge(c, px + photoW / 2, py + photoH / 2);
             }
             if (text != null) {
                 float tx = m.mine() ? right - text.width() : MARGIN;
@@ -1485,8 +2018,8 @@ public final class MessagesApp implements App {
                 }
             }
             if (caption != null) {
-                c.text(caption, right, y + h - CAPTION_H + 4, CAPTION_SIZE, FontWeight.REGULAR, Theme.DANGER,
-                        Align.RIGHT);
+                c.text(caption, right, y + h - CAPTION_H + 4, CAPTION_SIZE, FontWeight.REGULAR,
+                        captionDim ? Theme.TEXT_DIM : Theme.DANGER, Align.RIGHT);
             }
         }
     }
@@ -1494,10 +2027,11 @@ public final class MessagesApp implements App {
     private final class ThreadRow extends Widget {
         final UUID peer;
         final String name, preview;
-        final boolean unread;
+        final boolean unread, group;
         private String shownName, shownPreview;
 
-        ThreadRow(UUID peer, String name, String preview, boolean unread) {
+        ThreadRow(UUID peer, String name, String preview, boolean unread, boolean group) {
+            this.group = group;
             this.peer = peer;
             this.name = name;
             this.preview = preview;
@@ -1512,8 +2046,9 @@ public final class MessagesApp implements App {
                 shownName = ellipsize(c, name, NAME_SIZE, FontWeight.SEMIBOLD, textW - StatusDot.ROOM);
                 shownPreview = ellipsize(c, preview, PREVIEW_SIZE, FontWeight.REGULAR, textW);
             }
-            StatusDot.draw(c, PAD + StatusDot.SIZE / 2, y + 11 + NAME_SIZE / 2 + 1, availability(peer));
-            c.text(shownName, PAD + StatusDot.ROOM, y + 11, NAME_SIZE, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
+            if (!group) StatusDot.draw(c, PAD + StatusDot.SIZE / 2, y + 11 + NAME_SIZE / 2 + 1, availability(peer));
+            c.text(shownName, group ? PAD : PAD + StatusDot.ROOM, y + 11, NAME_SIZE, FontWeight.SEMIBOLD, Theme.TEXT,
+                    Align.LEFT);
             c.text(shownPreview, PAD, y + 35, PREVIEW_SIZE, FontWeight.REGULAR, Theme.TEXT_DIM, Align.LEFT);
             if (unread) c.fillRoundRect(w - PAD - DOT, y + (h - DOT) / 2, DOT, DOT, DOT / 2, Theme.ACCENT);
             c.fillRect(PAD, y + h - 1, w - PAD, 1, SEPARATOR);

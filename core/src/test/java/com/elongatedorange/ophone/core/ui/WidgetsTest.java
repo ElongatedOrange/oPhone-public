@@ -58,7 +58,7 @@ class WidgetsTest {
         v[0] = false;
         c.calls().clear();
         t.draw(c);
-        assertTrue(c.calls().get(0).endsWith(", " + Theme.SURFACE + ")"));
+        assertTrue(c.calls().get(0).endsWith(", " + Toggle.OFF + ")"));
     }
 
     private static ListView tenRows(List<Widget> rows) {

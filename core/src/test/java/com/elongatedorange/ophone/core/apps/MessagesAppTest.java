@@ -451,8 +451,8 @@ class MessagesAppTest {
         canvas();
         assertTrue(app.onTap(MessagesApp.PHOTO_BUTTON_X + 5, MessagesApp.PHOTO_BUTTON_Y + 5));
         assertEquals(AttachMenu.Step.MENU, app.attach().step());
-        assertEquals(List.of("Photo", "Location", "Game"), app.attach().options());
-        tapOption("Photo");
+        assertEquals(List.of("Photo or video", "Location", "Game"), app.attach().options());
+        tapOption("Photo or video");
         assertEquals(AttachMenu.Step.CLOSED, app.attach().step());
         assertEquals(MessagesApp.Screen.PICK_PHOTO, app.screen());
         assertTrue(canvas().calls().stream().anyMatch(c -> c.startsWith("image(Photo[id=" + p.id() + "]")));

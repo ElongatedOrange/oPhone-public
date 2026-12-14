@@ -20,8 +20,22 @@ public sealed interface S2C {
     record Blocked(List<Contact> list) implements S2C {}
     record Sent(String clientMsgId, String serverMsgId, long at) implements S2C {}
     record SendFailed(String clientMsgId, ErrorCode code) implements S2C {}
-    record Message(String serverMsgId, UUID from, long at, String text, String photoBase64, String card)
-            implements S2C {}
+    record Message(String serverMsgId, UUID from, long at, String text, String photoBase64, String card, UUID group,
+            String video) implements S2C {
+        public Message(String serverMsgId, UUID from, long at, String text, String photoBase64, String card) {
+            this(serverMsgId, from, at, text, photoBase64, card, null, null);
+        }
+    }
+
+    record BlobPart(String blobId, int index, int total, String chunk) implements S2C {}
+
+    record Groups(List<Group> list) implements S2C {}
+
+    record GroupMade(int re, UUID group) implements S2C {}
+
+    record Group(UUID id, String title, UUID owner, List<GroupMember> members) {}
+
+    record GroupMember(UUID uuid, String name) {}
     record Peers(String serverHash, List<Peer> list) implements S2C {}
     record PeerUpdate(String serverHash, Peer peer) implements S2C {}
     record Closing(Reason reason, Long until) implements S2C {

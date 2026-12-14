@@ -2,7 +2,6 @@
   "key.category.ophone.ophone": "oPhone",
   "key.ophone.raise": "Raise / lower oPhone",
   "key.ophone.focus": "Focus / unfocus oPhone",
-  "key.ophone.test_notification": "Post test notification (testing)",
   "ophone.call.incoming_banner": "%s is calling — press %s to answer",
   "ophone.call.incoming_video_banner": "%s is video calling — press %s to answer",
   "ophone.call.group_invite_banner": "%s invites you to a group call — press %s to join",

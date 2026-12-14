@@ -11,6 +11,7 @@ import com.elongatedorange.ophone.core.input.GameInput;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FontWeight;
+import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.protocol.Game;
 import java.util.Collections;
@@ -55,6 +56,32 @@ public final class CrossingApp extends GameShell<CrossingGame> {
     private static final int METER_BACK = 0x33FFFFFF, METER_WARM = 0xFFFF9F0A;
 
     private static final int DEV_STEER_TICKS = 130;
+
+    private static final ImageRef GRASS_TEX = ImageRef.Vanilla.block("moss_block");
+    private static final ImageRef GRASS_ALT_TEX = ImageRef.Vanilla.block("moss_block").tinted(0xFFDCE8DC);
+    private static final ImageRef HEDGE_TEX = ImageRef.Vanilla.block("azalea_leaves");
+    private static final ImageRef BUSH_TEX = ImageRef.Vanilla.block("flowering_azalea_leaves");
+    private static final ImageRef ROCK_TEX = ImageRef.Vanilla.block("cobblestone");
+    private static final ImageRef[] FLOWER_TEX = {ImageRef.Vanilla.block("dandelion"), ImageRef.Vanilla.block("poppy"),
+            ImageRef.Vanilla.block("allium"), ImageRef.Vanilla.block("oxeye_daisy"),
+            ImageRef.Vanilla.block("pink_tulip")};
+    private static final ImageRef TUFT_TEX = ImageRef.Vanilla.block("short_grass").tinted(0xFF7CBD6B);
+    private static final ImageRef GRAVEL_TEX = ImageRef.Vanilla.block("gravel").tinted(0xFF9A9A9A);
+    private static final ImageRef.Vanilla WATER_TEX = ImageRef.Vanilla.block("water_still").tinted(0xFF3F76E4);
+    private static final int WATER_FRAMES = 32;
+    private static final ImageRef PAD_TEX = ImageRef.Vanilla.block("lily_pad").tinted(0xFF2F9E4F);
+    private static final ImageRef PLANK_TEX = ImageRef.Vanilla.block("oak_planks");
+    private static final ImageRef CART_TEX = ImageRef.Vanilla.block("iron_block").tinted(0xFFB8BEC8);
+    private static final ImageRef CART_IN_TEX = ImageRef.Vanilla.block("coal_block");
+    private static final ImageRef[] ORE_TEX = {ImageRef.Vanilla.block("gold_block"),
+            ImageRef.Vanilla.block("diamond_block"), ImageRef.Vanilla.block("redstone_block"),
+            ImageRef.Vanilla.block("emerald_block")};
+
+    private static void tiles(Canvas c, ImageRef ref, float x, float y, float w, float h, float cell) {
+        c.pushClip(x, y, w, h);
+        for (float tx = x; tx < x + w; tx += cell) c.image(ref, tx, y, cell, cell, 0);
+        c.popClip();
+    }
 
     private float view, prevView;
     private CrossingPilot pilot = new CrossingPilot();
@@ -176,11 +203,10 @@ public final class CrossingApp extends GameShell<CrossingGame> {
 
     private static void drawGround(Canvas c, CrossingGame game, int r, float y, double tick) {
         if (r < 0) {
-            c.fillRect(0, y, Theme.SCREEN_W, CELL, HEDGE);
             for (int col = 0; col < CrossingGame.COLUMNS; col++) {
-                int h = mix(r, col);
-                if (h % 3 == 0) c.fillRoundRect(col * CELL + 4 + h % 7, y + 6 + h % 5, 26, 24, 11, BUSH);
+                c.image(mix(r, col) % 3 == 0 ? BUSH_TEX : HEDGE_TEX, col * CELL, y, CELL, CELL, 0);
             }
+            c.fillRect(0, y, Theme.SCREEN_W, CELL, 0x40000000);
             return;
         }
         Row row = game.row(r);
@@ -192,32 +218,23 @@ public final class CrossingApp extends GameShell<CrossingGame> {
     }
 
     private static void drawGrass(Canvas c, Row row, int r, float y) {
-        c.fillRect(0, y, Theme.SCREEN_W, CELL, (r & 1) == 0 ? GRASS_A : GRASS_B);
+        tiles(c, (r & 1) == 0 ? GRASS_TEX : GRASS_ALT_TEX, 0, y, Theme.SCREEN_W, CELL, CELL);
         for (int col = 0; col < CrossingGame.COLUMNS; col++) {
             float x = col * CELL;
             int h = mix(r, col);
             if (!row.open(col)) {
-                c.fillRoundRect(x + 5, y + 10, 32, 26, 10, SHADOW);
-                c.fillRoundRect(x + 4, y + 6, 32, 27, 10, ROCK);
-                c.fillRoundRect(x + 4, y + 20, 32, 13, 8, ROCK_DARK);
-                c.fillRoundRect(x + 5, y + 7, 30, 20, 9, ROCK);
-                c.fillRoundRect(x + 9, y + 10, 13, 7, 3.5f, ROCK_LIGHT);
+                c.fillRoundRect(x + 5, y + 8, 32, 30, 5, SHADOW);
+                c.image(ROCK_TEX, x + 4, y + 4, 32, 32, 5);
             } else if (h % 5 == 0) {
-                float fx = x + 8 + h / 5 % 20, fy = y + 8 + h / 100 % 20;
-                c.fillRoundRect(fx - 1, fy + 3, 2, 7, 1, STEM);
-                c.fillRoundRect(fx - 4, fy - 4, 8, 8, 4, PETALS[h / 2000 % PETALS.length]);
-                c.fillRoundRect(fx - 1.5f, fy - 1.5f, 3, 3, 1.5f, GRASS_A);
+                c.image(FLOWER_TEX[h / 2000 % FLOWER_TEX.length], x + 2 + h / 5 % 14, y + 2 + h / 100 % 12, 24, 24, 0);
             } else if (h % 5 == 1) {
-                float tx = x + 6 + h / 5 % 24, ty = y + 12 + h / 120 % 18;
-                c.fillRoundRect(tx, ty, 2, 7, 1, TUFT);
-                c.fillRoundRect(tx + 4, ty - 3, 2, 10, 1, TUFT);
-                c.fillRoundRect(tx + 8, ty + 1, 2, 6, 1, TUFT);
+                c.image(TUFT_TEX, x + 2 + h / 5 % 14, y + 4 + h / 120 % 10, 24, 24, 0);
             }
         }
     }
 
     private static void drawTrack(Canvas c, float y) {
-        c.fillRect(0, y, Theme.SCREEN_W, CELL, GRAVEL);
+        tiles(c, GRAVEL_TEX, 0, y, Theme.SCREEN_W, CELL, CELL);
         for (float x = 7; x < Theme.SCREEN_W; x += 20) c.fillRoundRect(x, y + 6, 6, 28, 2, SLEEPER);
         for (float rail : new float[] {y + 11, y + 26}) {
             c.fillRect(0, rail, Theme.SCREEN_W, 3, RAIL);
@@ -227,7 +244,8 @@ public final class CrossingApp extends GameShell<CrossingGame> {
     }
 
     private static void drawWater(Canvas c, Row row, int r, float y, double tick) {
-        c.fillRect(0, y, Theme.SCREEN_W, CELL, (r & 1) == 0 ? WATER : WATER_DEEP);
+        tiles(c, WATER_TEX.frame((int) Math.floor(tick / 2), WATER_FRAMES), 0, y, Theme.SCREEN_W, CELL, CELL);
+        if ((r & 1) != 0) c.fillRect(0, y, Theme.SCREEN_W, CELL, 0x1F000000);
         float span = Theme.SCREEN_W + 40;
         for (int n = 0; n < 4; n++) {
             int h = mix(r, 31 + n);
@@ -241,10 +259,7 @@ public final class CrossingApp extends GameShell<CrossingGame> {
             if (!row.open(col)) continue;
             float x = col * CELL;
             int h = mix(r, col);
-            c.fillRoundRect(x + 4, y + 4, 32, 32, 16, PAD);
-            c.fillRoundRect(x + 8, y + 7, 24, 23, 11.5f, PAD_LIGHT);
-            c.fillRoundRect(x + 10, y + 10, 20, 20, 10, PAD);
-            c.fillRect(x + 18.5f, y + 3, 3, 12, (r & 1) == 0 ? WATER : WATER_DEEP);
+            c.image(PAD_TEX, x + 2, y + 2, 36, 36, 0);
             if (h % 3 == 0) {
                 c.fillRoundRect(x + 23, y + 22, 9, 9, 4.5f, BLOSSOM);
                 c.fillRoundRect(x + 26, y + 25, 3, 3, 1.5f, BLOSSOM_HEART);
@@ -259,7 +274,7 @@ public final class CrossingApp extends GameShell<CrossingGame> {
         for (int m = 0; m < row.movers(); m++) {
             float x = (float) (row.left(m, tick) - back) * CELL, w = (float) row.length(m) * CELL;
             if (x > Theme.SCREEN_W + 50 || x + w < -50) continue;
-            if (row.kind() == Kind.TRACK) drawCart(c, x, y, w, right, ORES[mix(r, m) % ORES.length]);
+            if (row.kind() == Kind.TRACK) drawCart(c, x, y, w, right, mix(r, m) % ORE_TEX.length);
             else drawRaft(c, x, y, w);
         }
     }
@@ -273,24 +288,21 @@ public final class CrossingApp extends GameShell<CrossingGame> {
             c.fillRect(x - 44, y + 13, 20, 14, BEAM_FAR);
         }
         c.fillRoundRect(x + 2, y + 9, w, 28, 7, SHADOW);
-        c.fillRoundRect(x, y + 5, w, 29, 7, CART);
-        c.fillRoundRect(x, y + 5, w, 12, 6, CART_RIM);
-        c.fillRoundRect(x + 1, y + 8, w - 2, 25, 6, CART);
-        c.fillRoundRect(x + 5, y + 10, w - 10, 19, 4, CART_IN);
-        c.fillRoundRect(x + 9, y + 15, 11, 10, 3.5f, ore);
-        c.fillRoundRect(x + 19, y + 12, 13, 12, 4, ore);
-        c.fillRoundRect(x + 31, y + 16, 10, 9, 3, ore);
-        c.fillRoundRect(x + 22, y + 14, 4, 3, 1.5f, 0x80FFFFFF);
+        c.pushClip(x, y + 5, w, 29);
+        for (float tx = x; tx < x + w; tx += 29) c.image(CART_TEX, tx, y + 5, 29, 29, 0);
+        c.popClip();
+        c.fillRoundRect(x + 4, y + 9, w - 8, 21, 3, CART_IN);
+        ImageRef load = ORE_TEX[ore];
+        for (float ox = x + 7; ox + 15 <= x + w - 5; ox += 17) c.image(load, ox, y + 12, 15, 15, 2);
         c.fillRoundRect(right ? x + w - 4 : x - 1, y + 14, 5, 11, 2, LAMP);
     }
 
     private static void drawRaft(Canvas c, float x, float y, float w) {
         c.fillRoundRect(x + 2, y + 8, w, 30, 6, SHADOW);
-        c.fillRoundRect(x, y + 4, w, 31, 6, PLANK);
-        c.fillRoundRect(x + 3, y + 6, w - 6, 3, 1.5f, PLANK_LIGHT);
-        c.fillRect(x + 4, y + 14, w - 8, 1, PLANK_DARK);
-        c.fillRect(x + 4, y + 24, w - 8, 1, PLANK_DARK);
-        c.fillRoundRect(x, y + 28, w, 7, 4, PLANK_DARK);
+        c.pushClip(x, y + 4, w, 31);
+        for (float tx = x; tx < x + w; tx += 31) c.image(PLANK_TEX, tx, y + 4, 31, 31, 0);
+        c.popClip();
+        c.fillRect(x, y + 32, w, 3, PLANK_DARK);
         c.fillRoundRect(x + 9, y + 3, 4, 33, 2, ROPE);
         c.fillRoundRect(x + w - 13, y + 3, 4, 33, 2, ROPE);
     }

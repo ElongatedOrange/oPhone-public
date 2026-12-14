@@ -354,7 +354,7 @@ class GlideAppTest {
         GlideApp app = running(() -> new GlideGame(List.of(new Spire(0, 150, 330, 190, false, 0))));
         for (int i = 0; i < 5; i++) app.tick();
         float middle = GlideApp.GLIDER_X + 150 - app.current().distance();
-        long stone = draw(app, 1f).stream().filter(s -> s.startsWith("gradient(")).map(s -> s.substring(9).split(", "))
+        long stone = draw(app, 1f).stream().filter(s -> s.startsWith("pushClip(")).map(s -> s.substring(9).split(", "))
                 .filter(a -> Math.abs(Float.parseFloat(a[0]) + Float.parseFloat(a[2]) / 2 - middle) < 0.01f
                         && Float.parseFloat(a[2]) < 100)
                 .peek(a -> assertTrue(Float.parseFloat(a[2]) >= GlideGame.SPIRE_W, "a tier " + a[2] + " wide"))

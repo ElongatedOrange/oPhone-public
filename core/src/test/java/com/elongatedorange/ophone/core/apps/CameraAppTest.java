@@ -5,8 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.elongatedorange.ophone.core.data.Clip;
+import com.elongatedorange.ophone.core.data.ClipFile;
 import com.elongatedorange.ophone.core.data.Photo;
 import com.elongatedorange.ophone.core.os.Notification;
+import com.elongatedorange.ophone.core.phone.ClipRecorder;
 import com.elongatedorange.ophone.core.testing.FakePhoneContext;
 import com.elongatedorange.ophone.core.testing.RecordingCanvas;
 import com.elongatedorange.ophone.core.ui.ImageRef;
@@ -35,6 +38,11 @@ class CameraAppTest {
         ctx = new FakePhoneContext(dir);
         app = new CameraApp(Clock.fixed(NOW, ZoneOffset.UTC));
         app.onOpen(ctx);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        app.onClose();
     }
 
     private void shutter() { assertTrue(app.onTap(CameraApp.SHUTTER_X, CameraApp.SHUTTER_Y)); }
@@ -200,14 +208,14 @@ class CameraAppTest {
         assertTrue(c.calls().stream().anyMatch(call -> call.startsWith("image(Photo[id=" + older.id() + "]")));
     }
 
-    @Test void noLiveFeedIsRequestedWhilePausedAndItComesBackOnResume() {
+    @Test void theViewfinderStaysLiveWhileThePhoneIsLowered() {
         assertTrue(draw().stream().anyMatch(s -> s.startsWith("image(Live[")), "live while open");
         app.onPause();
-        List<String> paused = draw();
-        assertFalse(paused.stream().anyMatch(s -> s.startsWith("image(Live[")), paused.toString());
-        assertTrue(paused.stream().anyMatch(s -> s.startsWith("text(Camera paused,")), "a static placeholder");
+        List<String> lowered = draw();
+        assertTrue(lowered.stream().anyMatch(s -> s.startsWith("image(Live[")), lowered.toString());
+        assertFalse(lowered.stream().anyMatch(s -> s.startsWith("text(Camera paused,")));
         app.onResume();
-        assertTrue(draw().stream().anyMatch(s -> s.startsWith("image(Live[")), "live again after resume");
+        assertTrue(draw().stream().anyMatch(s -> s.startsWith("image(Live[")), "live after resume");
     }
 
     @Test void reopeningAfterAPausedCloseShowsTheLiveFeed() {
@@ -247,5 +255,143 @@ class CameraAppTest {
         app.onPause();
         assertFalse(app.onScroll(180, 300, com.elongatedorange.ophone.core.phone.CameraZoom.UNITS_PER_NOTCH));
         assertEquals(1f, ctx.zoom.zoom(ImageRef.Feed.REAR));
+    }
+
+    private static java.nio.ByteBuffer frame(int shade) {
+        byte[] rgba = new byte[ClipRecorder.WIDTH * ClipRecorder.HEIGHT * 4];
+        java.util.Arrays.fill(rgba, (byte) shade);
+        return java.nio.ByteBuffer.wrap(rgba);
+    }
+
+    private void record(int frames) {
+        assertTrue(app.onTap(CameraApp.VIDEO_X, CameraApp.MODE_Y));
+        shutter();
+        assertTrue(app.recording());
+        for (int i = 0; i < frames; i++) {
+            ctx.nanos += 50_000_000L;
+            ctx.frameSink.frame(frame(40 + i));
+        }
+    }
+
+    @Test void photoIsTheModeItOpensInAndTheLabelsSwitchIt() {
+        assertEquals(CameraApp.Mode.PHOTO, app.mode());
+        assertTrue(app.onTap(CameraApp.VIDEO_X, CameraApp.MODE_Y));
+        assertEquals(CameraApp.Mode.VIDEO, app.mode());
+        assertTrue(draw().stream().anyMatch(s -> s.startsWith("text(00:00, ")), "the clock shows in video mode");
+        assertTrue(app.onTap(CameraApp.PHOTO_X, CameraApp.MODE_Y));
+        assertEquals(CameraApp.Mode.PHOTO, app.mode());
+        assertFalse(draw().stream().anyMatch(s -> s.startsWith("text(00:00, ")));
+    }
+
+    @Test void recordingSavesAPlayableClipAndShowsItAsTheThumbnail() throws IOException {
+        record(8);
+        assertEquals(List.of("record_start"), ctx.played);
+        short[] beep = new short[1200];
+        java.util.Arrays.fill(beep, (short) 2000);
+        ctx.frameSink.mixSound(2400, beep, 0.5f, 1f);
+        assertEquals(8 * ClipFile.SOUND_RATE / 20 - ClipFile.SOUND_RATE / 20, ctx.frameSink.soundPosition());
+        assertTrue(draw().stream().anyMatch(s -> s.endsWith(", " + CameraApp.RED + ")")), "the clock turns red");
+
+        shutter();
+
+        assertFalse(app.recording());
+        assertEquals(null, ctx.frameSink, "the frames stop");
+        List<Clip> clips = ctx.clips().list();
+        assertEquals(1, clips.size());
+        Clip clip = clips.get(0);
+        assertTrue(clip.frames() >= 1 && clip.frames() <= 8, String.valueOf(clip.frames()));
+        assertTrue(clip.durationMillis() > 0);
+        assertFalse(clip.selfie());
+        try (ClipFile.Reader reader = ClipFile.Reader.open(ctx.clips().path(clip.id()).orElseThrow())) {
+            assertEquals(clip.frames(), reader.frames());
+            assertEquals(ClipRecorder.WIDTH,
+                    javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(reader.frame(0))).getWidth());
+        }
+        assertTrue(ctx.clips().poster(clip.id()).isPresent());
+        try (ClipFile.Reader reader = ClipFile.Reader.open(ctx.clips().path(clip.id()).orElseThrow())) {
+            short[] sound = reader.sound();
+            assertEquals(clip.durationMillis() * ClipFile.SOUND_RATE / 1000, sound.length);
+            assertEquals(1000, sound[2400], "the sound mixed in at a tenth of a second");
+            assertEquals(0, sound[0]);
+        }
+        assertTrue(draw().stream().anyMatch(call -> call.startsWith("image(Photo[id=" + clip.id() + "]")));
+        assertTrue(ctx.notifications().all().isEmpty());
+    }
+
+    @Test void recordingKeepsGoingWhileThePhoneIsLoweredAndStopsWhenTheAppCloses() {
+        record(3);
+        app.onPause();
+        ctx.nanos += 50_000_000L;
+        ctx.frameSink.frame(frame(90));
+        assertTrue(app.recording());
+        app.onClose();
+        assertFalse(app.recording());
+        assertEquals(1, ctx.clips().list().size());
+    }
+
+    @Test void aRecordingThatGetsNoFramesIsDroppedWithANotice() {
+        record(0);
+        shutter();
+        assertTrue(ctx.clips().list().isEmpty());
+        assertEquals("Couldn't save video", ctx.notifications().all().get(0).title());
+    }
+
+    @Test void aRecordingWhoseFramesStopEndsByItself() {
+        record(3);
+        ctx.nanos += ClipRecorder.STALLED_NANOS + 1;
+        app.tick();
+        assertFalse(app.recording());
+        assertEquals(1, ctx.clips().list().size());
+    }
+
+    @Test void recordingIsRefusedWhileACallHasTheCamera() {
+        ctx.framesAvailable = false;
+        assertTrue(app.onTap(CameraApp.VIDEO_X, CameraApp.MODE_Y));
+        shutter();
+        assertFalse(app.recording());
+        assertEquals("Can't record right now", ctx.notifications().all().get(0).title());
+        assertTrue(ctx.clips().list().isEmpty());
+    }
+
+    @Test void theCameraCannotBeFlippedOrSwitchedWhileRecording() {
+        record(2);
+        flip();
+        assertTrue(app.onTap(CameraApp.PHOTO_X, CameraApp.MODE_Y));
+        assertEquals(CameraApp.Mode.VIDEO, app.mode());
+        assertTrue(draw().contains("image(Live[feed=REAR], 0.0, 44.0, 360.0, 640.0, 0.0)"));
+    }
+
+    @Test void theTimerCountsDownBeforeThePhotoAndASecondPressCancelsIt() {
+        ctx.captureResult = Optional.of(PNG);
+        assertTrue(app.onTap(CameraApp.TIMER_X, CameraApp.TOP_Y));
+        assertTrue(draw().stream().anyMatch(s -> s.startsWith("text(3s, ")));
+        shutter();
+        assertTrue(ctx.capturedFeeds.isEmpty(), "nothing is taken yet");
+        assertTrue(draw().stream().anyMatch(s -> s.startsWith("text(3, ")));
+        for (int i = 0; i < 59; i++) app.tick();
+        assertTrue(ctx.capturedFeeds.isEmpty());
+        app.tick();
+        assertEquals(1, ctx.photos().list().size());
+
+        shutter();
+        assertEquals(60, app.countdownTicks());
+        shutter();
+        assertEquals(0, app.countdownTicks());
+        for (int i = 0; i < 80; i++) app.tick();
+        assertEquals(1, ctx.photos().list().size());
+    }
+
+    @Test void theGridButtonDrawsThirds() {
+        long before = draw().stream().filter(s -> s.startsWith("fillRect(")).count();
+        assertTrue(app.onTap(CameraApp.GRID_X, CameraApp.TOP_Y));
+        assertEquals(before + 4, draw().stream().filter(s -> s.startsWith("fillRect(")).count());
+    }
+
+    @Test void theZoomStopsJumpStraightToTheirZoom() {
+        assertTrue(app.onTap(CameraApp.ZOOM_X + CameraApp.ZOOM_STEP, CameraApp.ZOOM_Y));
+        assertEquals(2f, ctx.zoom.zoom(ImageRef.Feed.REAR));
+        assertTrue(app.onTap(CameraApp.ZOOM_X - CameraApp.ZOOM_STEP, CameraApp.ZOOM_Y));
+        assertEquals(0.5f, ctx.zoom.zoom(ImageRef.Feed.REAR));
+        assertTrue(draw().stream().anyMatch(c -> c.startsWith("text(0.5x, ")));
     }
 }

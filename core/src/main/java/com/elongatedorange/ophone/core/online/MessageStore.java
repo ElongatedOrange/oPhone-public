@@ -37,6 +37,9 @@ public final class MessageStore {
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9-]{1,64}");
     private static final Pattern PHOTO_FILE = Pattern.compile("[a-z0-9-]{1,64}\\.jpg");
     private static final Pattern PHOTO_ID = Pattern.compile("[0-9a-f]{16}");
+    private static final Pattern VIDEO_FILE = Pattern.compile("[a-z0-9-]{1,64}\\.avi");
+    private static final Pattern SENDER =
+            Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern THREAD_FILE =
             Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json");
 
@@ -101,6 +104,10 @@ public final class MessageStore {
     }
 
     public Appended add(UUID peer, ChatMessage m, byte[] photoJpeg) {
+        return add(peer, m, photoJpeg, null);
+    }
+
+    public Appended add(UUID peer, ChatMessage m, byte[] photoJpeg, byte[] video) {
         if (m.id() == null || m.id().isBlank() || (m.card() != null && !storableCard(m.card()))) {
             return Appended.NOT_SAVED;
         }
@@ -112,15 +119,23 @@ public final class MessageStore {
             return Appended.DUPLICATE;
         }
         String photoFile = null;
-        if (photoJpeg != null && isJpeg(photoJpeg)) {
-            try {
-                photoFile = writePhoto(peer, m.id(), photoJpeg);
-            } catch (IOException | RuntimeException e) {
-                return Appended.NOT_SAVED;
+        String videoFile = null;
+        Path media = mediaDir.resolve(peer.toString());
+        try {
+            if (photoJpeg != null && isJpeg(photoJpeg)) {
+                photoFile = writeMedia(peer, m.id(), photoJpeg, ".jpg");
             }
+            if (video != null && isClip(video)) {
+                videoFile = writeMedia(peer, m.id(), video, ".avi");
+            }
+        } catch (IOException | RuntimeException e) {
+            if (photoFile != null) {
+                FileStoreIO.deleteQuietly(media.resolve(photoFile));
+            }
+            return Appended.NOT_SAVED;
         }
         int unreadBefore = t.unread;
-        t.messages.add(m.withPhotoFile(photoFile));
+        t.messages.add(m.withPhotoFile(photoFile).withVideoFile(videoFile));
         if (m.status() == ChatMessage.Status.RECEIVED) {
             t.unread++;
         }
@@ -134,15 +149,22 @@ public final class MessageStore {
             t.messages.addAll(0, dropped);
             t.unread = unreadBefore;
             if (photoFile != null) {
-                Path dir = mediaDir.resolve(peer.toString());
-                FileStoreIO.deleteQuietly(dir.resolve(photoFile));
-                FileStoreIO.deleteQuietly(dir);
+                FileStoreIO.deleteQuietly(media.resolve(photoFile));
+            }
+            if (videoFile != null) {
+                FileStoreIO.deleteQuietly(media.resolve(videoFile));
+            }
+            if (photoFile != null || videoFile != null) {
+                FileStoreIO.deleteQuietly(media);
             }
             return Appended.NOT_SAVED;
         }
         for (ChatMessage d : dropped) {
             if (d.photoFile() != null) {
-                FileStoreIO.deleteQuietly(mediaDir.resolve(peer.toString()).resolve(d.photoFile()));
+                FileStoreIO.deleteQuietly(media.resolve(d.photoFile()));
+            }
+            if (d.videoFile() != null) {
+                FileStoreIO.deleteQuietly(media.resolve(d.videoFile()));
             }
         }
         version++;
@@ -199,6 +221,19 @@ public final class MessageStore {
         return Files.isRegularFile(p) ? Optional.of(p) : Optional.empty();
     }
 
+    public Optional<Path> videoPath(UUID peer, String videoFile) {
+        if (videoFile == null || !VIDEO_FILE.matcher(videoFile).matches()) {
+            return Optional.empty();
+        }
+        Path p = mediaDir.resolve(peer.toString()).resolve(videoFile);
+        return Files.isRegularFile(p) ? Optional.of(p) : Optional.empty();
+    }
+
+    static boolean isClip(byte[] b) {
+        return b.length > 12 && b.length <= Limits.VIDEO_MAX_BYTES && b[0] == 'R' && b[1] == 'I' && b[2] == 'F'
+                && b[3] == 'F' && b[8] == 'A' && b[9] == 'V' && b[10] == 'I' && b[11] == ' ';
+    }
+
     public void deleteThread(UUID peer) {
         cache.remove(peer);
         version++;
@@ -219,17 +254,17 @@ public final class MessageStore {
                 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF;
     }
 
-    private String writePhoto(UUID peer, String id, byte[] jpeg) throws IOException {
+    private String writeMedia(UUID peer, String id, byte[] bytes, String extension) throws IOException {
         Path dir = mediaDir.resolve(peer.toString());
         String base = SAFE_ID.matcher(id).matches() ? id.toLowerCase(Locale.ROOT) : hash(id);
-        if (Files.exists(dir.resolve(base + ".jpg"))) {
+        if (Files.exists(dir.resolve(base + extension))) {
             base = hash(id);
         }
-        String name = base + ".jpg";
+        String name = base + extension;
         if (Files.exists(dir.resolve(name))) {
             return null;
         }
-        FileStoreIO.writeAtomically(dir.resolve(name), jpeg);
+        FileStoreIO.writeAtomically(dir.resolve(name), bytes);
         return name;
     }
 
@@ -354,9 +389,12 @@ public final class MessageStore {
         Long at = o.get("at") instanceof JsonPrimitive p && p.isNumber() ? p.getAsLong() : null;
         String photoFile = optional(o, "photo", PHOTO_FILE);
         String photoId = optional(o, "photoId", PHOTO_ID);
+        String videoFile = optional(o, "video", VIDEO_FILE);
+        String sender = optional(o, "sender", SENDER);
         JsonElement rejected = o.get("photoRejected");
         if (id == null || id.isBlank() || text == null || status == null || mine == null || at == null
-                || INVALID.equals(photoFile) || INVALID.equals(photoId)
+                || INVALID.equals(photoFile) || INVALID.equals(photoId) || INVALID.equals(videoFile)
+                || INVALID.equals(sender)
                 || (rejected != null && !(rejected instanceof JsonPrimitive r && r.isBoolean()))) {
             return null;
         }
@@ -373,7 +411,8 @@ public final class MessageStore {
         JsonElement c = o.get("card");
         if (c != null && !c.isJsonNull()) {
             card = string(o, "card");
-            if (!storableCard(card) || !text.isEmpty() || photoFile != null || photoId != null) {
+            if (!storableCard(card) || !text.isEmpty() || photoFile != null || photoId != null
+                    || videoFile != null) {
                 return null;
             }
         }
@@ -381,7 +420,7 @@ public final class MessageStore {
             s = ChatMessage.Status.FAILED;
         }
         return new ChatMessage(id, mine, at, text, photoFile, s, photoId, rejected != null && rejected.getAsBoolean(),
-                card);
+                card, mine ? null : sender, videoFile);
     }
 
     static boolean storableCard(String card) {
@@ -449,6 +488,12 @@ public final class MessageStore {
             }
             if (m.card() != null) {
                 o.addProperty("card", m.card());
+            }
+            if (m.videoFile() != null) {
+                o.addProperty("video", m.videoFile());
+            }
+            if (m.sender() != null) {
+                o.addProperty("sender", m.sender());
             }
             o.addProperty("status", m.status().name());
             array.add(o);

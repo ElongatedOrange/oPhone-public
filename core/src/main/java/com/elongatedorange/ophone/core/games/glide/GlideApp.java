@@ -7,6 +7,7 @@ import com.elongatedorange.ophone.core.input.GameInput;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FontWeight;
+import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.protocol.Game;
 import java.util.ArrayList;
@@ -55,6 +56,9 @@ public final class GlideApp extends GameShell<GlideGame> {
     private static final int POP_TICKS = 16, PULSE_TICKS = 8;
 
     private static final int DEV_STEER_TICKS = 110;
+    private static final ImageRef SPIRE_TEX = ImageRef.Vanilla.block("deepslate_bricks");
+    private static final ImageRef FLOOR_TEX = ImageRef.Vanilla.block("deepslate_tiles");
+    private static final ImageRef STAR_TEX = ImageRef.Vanilla.item("nether_star");
     private static final float BOB = 72, ROOM = 4, LEAN = 16;
 
     private static final class Spark {
@@ -265,7 +269,14 @@ public final class GlideApp extends GameShell<GlideGame> {
             float from = TIER_FROM[t], to = t + 1 < TIER_W.length ? Math.min(TIER_FROM[t + 1], length) : length;
             if (to <= from) break;
             float top = hanging ? tip - to : tip + from, w = TIER_W[t], h = to - from;
-            c.gradient(x - w / 2, top, w, h, stone(top), stone(top + h));
+            float cell = w / 2;
+            c.pushClip(x - w / 2, top, w, h);
+            float start = hanging ? top + h - (float) Math.ceil(h / cell) * cell : top;
+            for (float ty = start; ty < top + h; ty += cell) {
+                c.image(SPIRE_TEX, x - w / 2, ty, cell, cell, 0);
+                c.image(SPIRE_TEX, x, ty, cell, cell, 0);
+            }
+            c.popClip();
             c.fillRect(x - w / 2, top, 4, h, STONE_LIGHT);
             c.fillRect(x + w / 2 - 9, top, 9, h, STONE_SHADE);
             if (t > 0) c.fillRect(x - w / 2, hanging ? top + h - 1.5f : top, w, 1.5f, STONE_LIGHT);
@@ -285,8 +296,8 @@ public final class GlideApp extends GameShell<GlideGame> {
         float beat = 0.5f + 0.5f * (float) Math.sin(time * 0.4f);
         float halo = 15 + 3 * beat;
         c.fillRoundRect(x - halo, y - halo, 2 * halo, 2 * halo, halo, STAR_HALO);
-        diamond(c, x, y, 10, STAR);
-        diamond(c, x, y, 5, STAR_CORE);
+        float star = 26 + 2 * beat;
+        c.image(STAR_TEX, x - star / 2, y - star / 2, star, star, 0);
         float ray = 13 + 2 * beat;
         c.fillRect(x - 1, y - ray - 4, 2, 4, STAR);
         c.fillRect(x - 1, y + ray, 2, 4, STAR);
@@ -304,7 +315,13 @@ public final class GlideApp extends GameShell<GlideGame> {
 
     private static void drawBands(Canvas c, float d) {
         c.gradient(0, 0, Theme.SCREEN_W, FIELD_TOP, BAND_DARK, BAND_LIGHT);
-        c.gradient(0, FLOOR_Y, Theme.SCREEN_W, Theme.SCREEN_H - FLOOR_Y, BAND_LIGHT, BAND_DARK);
+        float floor = 40, shift = d % floor;
+        c.pushClip(0, FLOOR_Y, Theme.SCREEN_W, Theme.SCREEN_H - FLOOR_Y);
+        for (float ty = FLOOR_Y; ty < Theme.SCREEN_H; ty += floor) {
+            for (float tx = -shift; tx < Theme.SCREEN_W; tx += floor) c.image(FLOOR_TEX, tx, ty, floor, floor, 0);
+        }
+        c.popClip();
+        c.gradient(0, FLOOR_Y, Theme.SCREEN_W, Theme.SCREEN_H - FLOOR_Y, 0x30000000, 0xD0000000);
         c.fillRect(0, FIELD_TOP - 2, Theme.SCREEN_W, 2, BAND_EDGE);
         c.fillRect(0, FLOOR_Y, Theme.SCREEN_W, 2, BAND_EDGE);
         for (float x = -wrap(d, 48); x < Theme.SCREEN_W; x += 48) {

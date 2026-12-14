@@ -6,6 +6,7 @@ import com.elongatedorange.ophone.core.games.sweep.SweepGame.Status;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FontWeight;
+import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.ui.Theme;
 import com.elongatedorange.ophone.protocol.Game;
 import java.util.ArrayList;
@@ -32,6 +33,15 @@ public final class SweepApp extends GameShell<SweepGame> {
     static final int FLAG_RED = 0xFFFF5A4D, FLAG_MODE = 0xFFD9483B, POLE = 0xFFE5E5EA;
     static final int CREEPER_GREEN = 0xFF6BCB4B, CREEPER_DARK = 0xFF12240F, STRUCK = 0xFFB3261E, WRONG = 0xFF7A2A25;
     static final int WON_COVER = 0xFF2F9E55;
+    static final ImageRef COVER_TEX = ImageRef.Vanilla.block("moss_block");
+    static final ImageRef WON_TEX = ImageRef.Vanilla.block("emerald_block");
+    static final ImageRef OPEN_TEX = ImageRef.Vanilla.block("deepslate").tinted(0xFF6E6E6E);
+    static final ImageRef STRUCK_TEX = ImageRef.Vanilla.block("tnt_side");
+    static final ImageRef WRONG_TEX = ImageRef.Vanilla.block("red_nether_bricks");
+    static final ImageRef FLAG_TEX = ImageRef.Vanilla.block("redstone_torch");
+    static final ImageRef FLAG_OFF_TEX = ImageRef.Vanilla.block("redstone_torch_off");
+    static final ImageRef CREEPER_TEX = ImageRef.Vanilla.entity("creeper/creeper", 64, 32, 8, 8, 8, 8);
+    private static final float BLOCK_RADIUS = 3;
     private static final int[] NUMBER = {0, 0xFF64D2FF, 0xFF5EE08A, 0xFFFFD60A, 0xFFFF9F0A, 0xFFFF6B8B, 0xFFBF8BFF,
             0xFFFFFFFF, 0xFFAEAEB2};
 
@@ -242,7 +252,7 @@ public final class SweepApp extends GameShell<SweepGame> {
                 cover(c, x, y, 1f, COVER, COVER_LIP);
                 return;
             }
-            c.fillRoundRect(x, y, TILE, TILE, TILE_RADIUS, OPEN);
+            c.image(OPEN_TEX, x, y, TILE, TILE, BLOCK_RADIUS);
             int number = game.number(col, row);
             if (number > 0) {
                 c.text(Integer.toString(number), mx, my - 11, 22, FontWeight.SEMIBOLD, NUMBER[number], Align.CENTER);
@@ -266,9 +276,9 @@ public final class SweepApp extends GameShell<SweepGame> {
                     c.fillRoundRect(x - grow, y - grow, TILE + 2 * grow, TILE + 2 * grow, TILE_RADIUS + grow,
                             alpha << 24 | (FLAG_RED & 0xFFFFFF));
                 }
-                c.fillRoundRect(x, y, TILE, TILE, TILE_RADIUS, STRUCK);
+                c.image(STRUCK_TEX, x, y, TILE, TILE, BLOCK_RADIUS);
             } else {
-                c.fillRoundRect(x, y, TILE, TILE, TILE_RADIUS, OPEN);
+                c.image(OPEN_TEX, x, y, TILE, TILE, BLOCK_RADIUS);
             }
             face(c, mx, my, 24 * pop(age));
             return;
@@ -288,7 +298,7 @@ public final class SweepApp extends GameShell<SweepGame> {
             return;
         }
         if (status == Status.LOST && !creeper) {
-            c.fillRoundRect(x, y, TILE, TILE, TILE_RADIUS, WRONG);
+            c.image(WRONG_TEX, x, y, TILE, TILE, BLOCK_RADIUS);
             flag(c, mx, my, 1f, POLE);
             return;
         }
@@ -304,33 +314,23 @@ public final class SweepApp extends GameShell<SweepGame> {
     }
 
     private static void cover(Canvas c, float x, float y, float scale, int face, int lip) {
+        ImageRef tex = face == WON_COVER ? WON_TEX : COVER_TEX;
         if (scale >= 1f) {
-            c.fillRoundRect(x, y, TILE, TILE, TILE_RADIUS, lip);
-            c.fillRoundRect(x, y, TILE, TILE - LIP, TILE_RADIUS, face);
+            c.fillRoundRect(x, y, TILE, TILE, BLOCK_RADIUS, lip);
+            c.image(tex, x, y, TILE, TILE - LIP, BLOCK_RADIUS);
             return;
         }
         float size = TILE * scale, off = (TILE - size) / 2;
-        c.fillRoundRect(x + off, y + off, size, size, TILE_RADIUS * scale, face);
+        c.image(tex, x + off, y + off, size, size, BLOCK_RADIUS * scale);
     }
 
     private static void flag(Canvas c, float mx, float my, float s, int pennant) {
-        float left = mx - 5 * s, top = my - 10 * s;
-        c.fillRoundRect(mx - 9 * s, my + 7 * s, 14 * s, 3 * s, 1.5f * s, POLE);
-        c.fillRect(left, top, 2 * s, 18 * s, POLE);
-        float[] widths = {4, 8, 11, 8, 4};
-        for (int i = 0; i < widths.length; i++) {
-            c.fillRect(left + 2 * s, top + i * 2 * s, widths[i] * s, 2 * s, pennant);
-        }
+        float size = 26 * s;
+        c.image(pennant == POLE ? FLAG_OFF_TEX : FLAG_TEX, mx - size / 2, my - size / 2 - 2 * s, size, size, 0);
     }
 
     private static void face(Canvas c, float mx, float my, float size) {
-        float u = size / 8;
-        c.fillRoundRect(mx - size / 2, my - size / 2, size, size, size / 6, CREEPER_GREEN);
-        c.fillRect(mx - 3 * u, my - 2.5f * u, 2 * u, 2 * u, CREEPER_DARK);
-        c.fillRect(mx + u, my - 2.5f * u, 2 * u, 2 * u, CREEPER_DARK);
-        c.fillRect(mx - u, my - 0.5f * u, 2 * u, 3 * u, CREEPER_DARK);
-        c.fillRect(mx - 2 * u, my + 0.5f * u, u, 3 * u, CREEPER_DARK);
-        c.fillRect(mx + u, my + 0.5f * u, u, 3 * u, CREEPER_DARK);
+        c.image(CREEPER_TEX, mx - size / 2, my - size / 2, size, size, 0);
     }
 
     private void drawMode(Canvas c, boolean flagging) {
