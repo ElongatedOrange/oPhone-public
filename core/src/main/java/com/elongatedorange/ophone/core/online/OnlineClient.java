@@ -76,6 +76,18 @@ public final class OnlineClient {
         return Optional.ofNullable(selfName);
     }
 
+    public Optional<String> sessionToken() {
+        return phase == Phase.ONLINE && gate.get().allowed() ? Optional.ofNullable(token) : Optional.empty();
+    }
+
+    public URI endpoint() {
+        return uri;
+    }
+
+    public String modVersion() {
+        return modVersion;
+    }
+
     public String username() {
         try {
             return prover.username();

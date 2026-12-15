@@ -45,6 +45,7 @@ public final class MapsApp implements App {
     static final String NO_WAYPOINTS = "No waypoints yet";
     static final String NO_DEATHS = "No deaths recorded";
     static final String NO_SHARED = "Nothing is shared with you right now";
+    public static final String LOCATION_UNAVAILABLE = "Location unavailable";
     static final String OTHER_SERVER = "On another server";
     static final String DEATH_NAME = "Death";
     static final String SHOW = "Show on map", SET_TARGET = "Set as compass target",
@@ -894,8 +895,9 @@ public final class MapsApp implements App {
                     FontWeight.REGULAR, Theme.TEXT, Align.LEFT);
             place(c, NAME_X, y + 34, wide, SMALL_SIZE, s.dimension(), s.x(), s.y(), s.z());
             long now = clock.millis();
-            String status = s.live()
-                    ? "Live · " + Math.max(1, (s.endsAt() - now + 59_999) / 60_000) + " min left"
+            Locations known = locations();
+            String status = s.live() && known != null && known.unavailable(s.peer()) ? LOCATION_UNAVAILABLE
+                    : s.live() ? "Live · " + Math.max(1, (s.endsAt() - now + 59_999) / 60_000) + " min left"
                     : MapText.age(now, s.at());
             c.text(status, NAME_X, y + 53, SMALL_SIZE, s.live() ? FontWeight.SEMIBOLD : FontWeight.REGULAR,
                     s.live() ? Theme.OK : Theme.TEXT_DIM, Align.LEFT);

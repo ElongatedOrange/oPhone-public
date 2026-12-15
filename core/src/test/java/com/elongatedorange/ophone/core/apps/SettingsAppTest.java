@@ -137,6 +137,14 @@ class SettingsAppTest {
         assertFalse(ctx.settings().phoneInMainHand());
     }
 
+    @Test void recordingYourVoiceInVideosIsOnByDefaultAndSwitchesOffHere() {
+        assertTrue(ctx.settings().recordVoice());
+        tapRow("recordVoice");
+        assertFalse(ctx.settings().recordVoice());
+        tapRow("recordVoice");
+        assertTrue(ctx.settings().recordVoice());
+    }
+
     @Test void caseColourSwatchUpdatesSettings() {
         for (int i = 0; i < SWATCHES.length; i++) {
             tapSwatch(i);
@@ -362,7 +370,8 @@ class SettingsAppTest {
             fields.add(rc.getName());
         }
         assertTrue(fields.remove("onlineConsent"));
-        assertEquals(11, fields.size());
+        assertTrue(fields.remove("voiceNoticeSeen"));
+        assertEquals(12, fields.size());
         for (String field : fields) {
             assertTrue(app.rowFields().contains(field), "no settings row for " + field);
         }

@@ -65,6 +65,8 @@ public final class SettingsStore {
         json.addProperty("speaker", s.speaker());
         json.addProperty("callVolume", s.callVolume());
         json.addProperty("phoneInMainHand", s.phoneInMainHand());
+        json.addProperty("recordVoice", s.recordVoice());
+        json.addProperty("voiceNoticeSeen", s.voiceNoticeSeen());
 
         try {
             FileStoreIO.writeAtomically(dir.resolve(FILE), json.toString().getBytes(StandardCharsets.UTF_8));
@@ -99,14 +101,18 @@ public final class SettingsStore {
         Optional<String> speaker = nullableString(o, "speaker");
         Float callVolume = number(o, "callVolume", d.callVolume());
         Boolean phoneInMainHand = bool(o, "phoneInMainHand", d.phoneInMainHand());
+        Boolean recordVoice = bool(o, "recordVoice", d.recordVoice());
+        Boolean voiceNoticeSeen = bool(o, "voiceNoticeSeen", d.voiceNoticeSeen());
 
         if (wallpaper == null || caseColor == null || ringtone == null || doNotDisturb == null
                 || hidePhone == null || videoQuality == null || lowerOnDamage == null || onlineConsent == null
-                || microphone == null || speaker == null || callVolume == null || phoneInMainHand == null) {
+                || microphone == null || speaker == null || callVolume == null || phoneInMainHand == null
+                || recordVoice == null || voiceNoticeSeen == null) {
             return null;
         }
         return new Settings(wallpaper, caseColor, ringtone, doNotDisturb, hidePhone, videoQuality, lowerOnDamage,
-                onlineConsent, microphone.orElse(null), speaker.orElse(null), callVolume, phoneInMainHand);
+                onlineConsent, microphone.orElse(null), speaker.orElse(null), callVolume, phoneInMainHand, recordVoice,
+                voiceNoticeSeen);
     }
 
     private static String string(JsonObject o, String key, String fallback) {

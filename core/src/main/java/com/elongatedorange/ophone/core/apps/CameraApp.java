@@ -7,6 +7,7 @@ import com.elongatedorange.ophone.core.os.App;
 import com.elongatedorange.ophone.core.os.Notification;
 import com.elongatedorange.ophone.core.os.PhoneContext;
 import com.elongatedorange.ophone.core.phone.ClipRecorder;
+import com.elongatedorange.ophone.core.phone.VoiceMixer;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.FontWeight;
@@ -49,6 +50,19 @@ public final class CameraApp implements App {
     private static final float MODE_W = 70, MODE_H = 26;
     static final float TIMER_X = 34, GRID_X = 326, TOP_Y = VIEW_Y + 30;
     private static final float TOP_R = 17;
+    static final float MIC_X = GRID_X - 44;
+    private static final float NOTICE_X = 30, NOTICE_W = Theme.SCREEN_W - 2 * NOTICE_X, NOTICE_H = 232;
+    private static final float NOTICE_Y = VIEW_Y + (VIEW_H - NOTICE_H) / 2;
+    private static final float NOTICE_BUTTON_W = 260, NOTICE_BUTTON_H = 38;
+    static final float NOTICE_WITH_X = Theme.SCREEN_W / 2f, NOTICE_WITH_Y = NOTICE_Y + 138;
+    static final float NOTICE_WITHOUT_X = Theme.SCREEN_W / 2f, NOTICE_WITHOUT_Y = NOTICE_Y + 194;
+    static final String VOICE_NOTICE_TITLE = "Videos now record your voice";
+    static final String[] VOICE_NOTICE_BODY = {
+        "Your microphone is recorded along with",
+        "game sound. Anyone you send a video",
+        "to will hear you."
+    };
+    static final String WITH_VOICE = "Record with voice", WITHOUT_VOICE = "Record without voice";
     static final float CLOCK_X = Theme.SCREEN_W / 2f, CLOCK_Y = TOP_Y;
     private static final float CLOCK_W = 72, CLOCK_H = 26;
     private static final float TAP_SLOP = 8;
@@ -70,6 +84,7 @@ public final class CameraApp implements App {
     private int timer;
     private int countdownTicks;
     private ClipRecorder recorder;
+    private boolean voiceNotice;
     private final Motion.Tween flash = new Motion.Tween(260);
     private final Motion.Tween squared = new Motion.Tween(180);
     private final Motion.Tween thumbPop = new Motion.Tween(320);
@@ -96,6 +111,8 @@ public final class CameraApp implements App {
 
     int countdownTicks() { return countdownTicks; }
 
+    boolean voiceNoticeShowing() { return voiceNotice; }
+
     @Override
     public void onOpen(PhoneContext ctx) {
         this.ctx = ctx;
@@ -118,6 +135,7 @@ public final class CameraApp implements App {
     @Override
     public void onClose() {
         countdownTicks = 0;
+        voiceNotice = false;
         if (recorder != null) stopRecording();
     }
 
@@ -128,9 +146,30 @@ public final class CameraApp implements App {
         return true;
     }
 
-    @Override public void onPause() { paused = true; }
+    @Override
+    public boolean onBack() {
+        if (!voiceNotice) return false;
+        voiceNotice = false;
+        return true;
+    }
 
-    @Override public void onResume() { paused = false; }
+    @Override
+    public void onPause() {
+        paused = true;
+        if (recorder != null) ctx.voice().stop();
+    }
+
+    @Override
+    public void onResume() {
+        paused = false;
+        if (recorder != null) startVoice(ctx, recorder);
+    }
+
+    private static void startVoice(PhoneContext context, ClipRecorder into) {
+        if (context.settings().recordVoice()) {
+            context.voice().start(context.settings().microphone(), new VoiceMixer(into));
+        }
+    }
 
     @Override
     public void tick() {
@@ -168,6 +207,39 @@ public final class CameraApp implements App {
         drawShutter(c);
         drawFlip(c);
         drawThumb(c);
+        if (voiceNotice) drawVoiceNotice(c);
+    }
+
+    private void drawVoiceNotice(Canvas c) {
+        c.fillRect(0, 0, Theme.SCREEN_W, Theme.SCREEN_H, SCRIM);
+        c.fillRoundRect(NOTICE_X, NOTICE_Y, NOTICE_W, NOTICE_H, 18, Theme.SURFACE);
+        float middle = Theme.SCREEN_W / 2f;
+        c.text(VOICE_NOTICE_TITLE, middle, NOTICE_Y + 22, 17, FontWeight.SEMIBOLD, Theme.TEXT, Align.CENTER);
+        for (int i = 0; i < VOICE_NOTICE_BODY.length; i++) {
+            c.text(VOICE_NOTICE_BODY[i], middle, NOTICE_Y + 54 + i * 18, 13, FontWeight.REGULAR, Theme.TEXT_DIM,
+                    Align.CENTER);
+        }
+        noticeButton(c, NOTICE_WITH_X, NOTICE_WITH_Y, WITH_VOICE, YELLOW, 0xFF000000);
+        noticeButton(c, NOTICE_WITHOUT_X, NOTICE_WITHOUT_Y, WITHOUT_VOICE, BUTTON, Theme.TEXT);
+    }
+
+    private static void noticeButton(Canvas c, float cx, float cy, String label, int fill, int ink) {
+        c.fillRoundRect(cx - NOTICE_BUTTON_W / 2, cy - NOTICE_BUTTON_H / 2, NOTICE_BUTTON_W, NOTICE_BUTTON_H,
+                NOTICE_BUTTON_H / 2, fill);
+        c.text(label, cx, cy - 9, 15, FontWeight.SEMIBOLD, ink, Align.CENTER);
+    }
+
+    private void drawMic(Canvas c) {
+        boolean on = ctx != null && ctx.settings().recordVoice();
+        circle(c, MIC_X, TOP_Y, TOP_R, on ? GLASS_ON : GLASS);
+        int ink = on ? YELLOW : Theme.TEXT;
+        c.fillRoundRect(MIC_X - 3, TOP_Y - 9, 6, 11, 3, ink);
+        c.fillRect(MIC_X - 0.75f, TOP_Y + 3, 1.5f, 4, ink);
+        c.fillRect(MIC_X - 4, TOP_Y + 7, 8, 1.5f, ink);
+        if (on) return;
+        for (float along = -8; along <= 8; along += 1.5f) {
+            c.fillRect(MIC_X + along - 0.9f, TOP_Y + along - 0.9f, 1.8f, 1.8f, RED);
+        }
     }
 
     private void drawGrid(Canvas c) {
@@ -195,6 +267,7 @@ public final class CameraApp implements App {
             c.fillRect(GRID_X - 9, TOP_Y + i * 3.5f - 0.75f, 18, 1.5f, lines);
         }
         if (mode == Mode.VIDEO) {
+            drawMic(c);
             boolean live = recorder != null;
             c.fillRoundRect(CLOCK_X - CLOCK_W / 2, CLOCK_Y - CLOCK_H / 2, CLOCK_W, CLOCK_H, 7, live ? RED : GLASS);
             c.text(stamp(live ? recorder.millis() : 0), CLOCK_X, CLOCK_Y - 8, 15, FontWeight.SEMIBOLD, Theme.TEXT,
@@ -290,6 +363,14 @@ public final class CameraApp implements App {
 
     @Override
     public boolean onTap(float x, float y) {
+        if (voiceNotice) {
+            if (near(x, y, NOTICE_WITH_X, NOTICE_WITH_Y, NOTICE_BUTTON_W / 2, NOTICE_BUTTON_H / 2)) {
+                answerVoiceNotice(true);
+            } else if (near(x, y, NOTICE_WITHOUT_X, NOTICE_WITHOUT_Y, NOTICE_BUTTON_W / 2, NOTICE_BUTTON_H / 2)) {
+                answerVoiceNotice(false);
+            }
+            return true;
+        }
         if (near(x, y, SHUTTER_X, SHUTTER_Y, SHUTTER_R, SHUTTER_R)) {
             shutter();
             return true;
@@ -314,6 +395,12 @@ public final class CameraApp implements App {
         }
         if (near(x, y, GRID_X, TOP_Y, TOP_R, TOP_R)) {
             grid = !grid;
+            return true;
+        }
+        if (mode == Mode.VIDEO && near(x, y, MIC_X, TOP_Y, TOP_R, TOP_R)) {
+            if (recorder == null && !saving && countdownTicks == 0) {
+                ctx.updateSettings(s -> s.withRecordVoice(!s.recordVoice()));
+            }
             return true;
         }
         if (Math.abs(y - MODE_Y) <= MODE_H / 2 + TAP_SLOP) {
@@ -360,7 +447,11 @@ public final class CameraApp implements App {
 
     private void fire() {
         if (mode == Mode.VIDEO) {
-            startRecording();
+            if (ctx.settings().voiceNoticeSeen()) {
+                startRecording();
+            } else {
+                voiceNotice = true;
+            }
         } else {
             takePhoto();
         }
@@ -407,6 +498,12 @@ public final class CameraApp implements App {
         thumbPop.target(1f);
     }
 
+    private void answerVoiceNotice(boolean withVoice) {
+        voiceNotice = false;
+        ctx.updateSettings(s -> s.withVoiceNoticeSeen(true).withRecordVoice(withVoice));
+        startRecording();
+    }
+
     private void startRecording() {
         if (recorder != null || saving) return;
         PhoneContext context = ctx;
@@ -425,6 +522,7 @@ public final class CameraApp implements App {
             return;
         }
         recorder = started;
+        if (!paused) startVoice(context, started);
     }
 
     private void stopRecording() {
@@ -433,6 +531,7 @@ public final class CameraApp implements App {
         recorder = null;
         saving = true;
         PhoneContext context = ctx;
+        context.voice().stop();
         context.stopFrames();
         context.play("record_stop");
         context.background(stopping::finish, saved -> {

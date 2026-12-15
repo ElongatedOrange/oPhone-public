@@ -35,6 +35,9 @@ public final class InCallScreen {
     private static final int SCRIM = 0x99000000;
     static final long CONTROLS_FADE_MILLIS = 3000;
     static final String CONNECTING = "Connecting…";
+    public static final String ENCRYPTED = "End-to-end encrypted", NOT_VERIFIED = "Not verified";
+    public static final String NOT_ENCRYPTED = "Not end-to-end encrypted";
+    public static final String ENCRYPTED_CHANGED = "End-to-end encrypted, code changed";
     static final String MUTED = "Muted";
     static final String RECONNECTING = "Reconnecting…";
     static final String PAUSED = "Paused";
@@ -51,6 +54,8 @@ public final class InCallScreen {
         @Override public void draw(Canvas c) { }
     };
     private boolean shownMuted;
+    private boolean locked;
+    private String secure;
     private CallView view;
 
     private boolean previewShown;
@@ -163,11 +168,14 @@ public final class InCallScreen {
         if (phase == Calls.Phase.ENDED) {
             fading = false;
             CallUi.centred(c, CallUi.joined(names(v)), NAME_Y, 26, FontWeight.SEMIBOLD, Theme.TEXT);
-            CallUi.centred(c, endedLine(v.endedOrNull()), STATUS_Y, CallUi.TEXT_SIZE, FontWeight.REGULAR,
-                    Theme.TEXT_DIM);
+            CallUi.centred(c, v.notVerifiable() ? Calls.NOT_VERIFIED_TITLE : endedLine(v.endedOrNull()), STATUS_Y,
+                    CallUi.TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT_DIM);
             return;
         }
         long now = clock.millis();
+        locked = phase == Calls.Phase.ACTIVE && v.verified() && !v.codeChanged();
+        secure = phase != Calls.Phase.ACTIVE ? null : locked ? ENCRYPTED : v.verified() ? ENCRYPTED_CHANGED
+                : v.unencrypted() ? NOT_ENCRYPTED : NOT_VERIFIED;
         String status = phase == Calls.Phase.ACTIVE
                 ? CallUi.duration((now - v.startedAtMillis()) / 1000) : CONNECTING;
         if (GroupGrid.applies(v)) {
@@ -195,7 +203,7 @@ public final class InCallScreen {
                 drawSideHeader(c, v, status, selfVideo);
             } else {
                 CallUi.centred(c, CallUi.joined(names(v)), NAME_Y, 26, FontWeight.SEMIBOLD, Theme.TEXT);
-                CallUi.centred(c, status, STATUS_Y, CallUi.TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT_DIM);
+                CallUi.status(c, status, secure, locked, -1, STATUS_Y, CallUi.TEXT_SIZE, Theme.TEXT_DIM);
             }
             List<String> ringing = ringingNames(v);
             if (!ringing.isEmpty()) {
@@ -229,7 +237,7 @@ public final class InCallScreen {
     private void drawGroup(Canvas c, CallView v, String status) {
         groupShown = true;
         grid.draw(c, v, host.calls(), cameraSeen, u -> CallUi.ringingName(host.contacts(), v, u));
-        CallUi.centred(c, status, GRID_STATUS_Y, CallUi.TEXT_SIZE, FontWeight.REGULAR, Theme.TEXT_DIM);
+        CallUi.status(c, status, secure, locked, -1, GRID_STATUS_Y, CallUi.TEXT_SIZE, Theme.TEXT_DIM);
         if (v.secondsLeftOrMinus1() >= 0) {
             drawBanner(c, (Theme.SCREEN_W - BANNER_W) / 2, GRID_BANNER_Y, v.secondsLeftOrMinus1());
         }
@@ -257,7 +265,7 @@ public final class InCallScreen {
         float width = (besideInset ? PREVIEW_X - 8 : Theme.SCREEN_W) - 2 * CallUi.PAD;
         String names = CallUi.ellipsize(c, CallUi.joined(names(v)), 22, FontWeight.SEMIBOLD, width);
         c.text(names, CallUi.PAD, SIDE_NAME_Y, 22, FontWeight.SEMIBOLD, Theme.TEXT, Align.LEFT);
-        c.text(status, CallUi.PAD, SIDE_STATUS_Y, 15, FontWeight.REGULAR, Theme.TEXT, Align.LEFT);
+        CallUi.status(c, status, secure, locked, CallUi.PAD, SIDE_STATUS_Y, 15, Theme.TEXT);
     }
 
     private static void drawBanner(Canvas c, float x, float y, int secondsLeft) {

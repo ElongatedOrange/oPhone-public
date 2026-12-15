@@ -241,4 +241,28 @@ class SettingsStoreTest {
         assertFalse(Files.exists(nested.resolve("settings.json.tmp")));
         assertEquals(s, new SettingsStore(nested).load());
     }
+
+    @Test
+    void voiceSettingsDefaultToRecordingWithTheNoticeUnseen() {
+        Settings d = Settings.defaults();
+        assertTrue(d.recordVoice());
+        assertFalse(d.voiceNoticeSeen());
+    }
+
+    @Test
+    void voiceSettingsSurviveASaveAndLoad() {
+        SettingsStore store = new SettingsStore(dir);
+        assertTrue(store.save(Settings.defaults().withRecordVoice(false).withVoiceNoticeSeen(true)));
+        Settings loaded = new SettingsStore(dir).load();
+        assertFalse(loaded.recordVoice());
+        assertTrue(loaded.voiceNoticeSeen());
+    }
+
+    @Test
+    void aSettingsFileFromBeforeVoiceKeepsTheDefaults() throws IOException {
+        Files.writeString(dir.resolve("settings.json"), "{\"wallpaper\":\"builtin:dusk\"}");
+        Settings loaded = new SettingsStore(dir).load();
+        assertTrue(loaded.recordVoice());
+        assertFalse(loaded.voiceNoticeSeen());
+    }
 }

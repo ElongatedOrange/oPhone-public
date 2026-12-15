@@ -380,7 +380,19 @@ final class DevChessCheck {
 
         void open() { listener.onOpen(); }
 
-        void receive(S2C m) { listener.onText(Codec.encode(m)); }
+        void receive(S2C m) {
+            listener.onText(Codec.encode(m));
+            List<S2C.AccountKey> keyless = new java.util.ArrayList<>();
+            if (m instanceof S2C.Contacts contacts) {
+                contacts.list().forEach(c -> keyless.add(S2C.AccountKey.none(c.uuid())));
+            }
+            if (m instanceof S2C.Groups groups) {
+                groups.list().forEach(g -> g.members().forEach(x -> keyless.add(S2C.AccountKey.none(x.uuid()))));
+            }
+            if (!keyless.isEmpty()) {
+                listener.onText(Codec.encode(new S2C.Keys(keyless.stream().distinct().toList())));
+            }
+        }
 
         <T extends C2S> List<T> sent(Class<T> type) {
             List<T> found = new ArrayList<>();

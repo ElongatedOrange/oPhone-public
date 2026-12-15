@@ -17,6 +17,7 @@ class StubApp implements App {
     KeyCapture capture = KeyCapture.NONE;
     AppCategory category = AppCategory.OTHER;
     String folder;
+    int badge;
 
     StubApp(String id) { this.id = id; }
 
@@ -38,6 +39,7 @@ class StubApp implements App {
     @Override public AppCategory category() { return category; }
     @Override public void onPointer(float x, float y, boolean held) { events.add("pointer " + x + " " + y + " " + held); }
     @Override public String folder() { return folder; }
+    @Override public int badge() { return badge; }
     @Override public boolean onBack() { events.add("back"); return consumeBack; }
     @Override public void openTarget(String target) { events.add("target " + target); }
 }

@@ -54,4 +54,5 @@ public interface App {
     default AppCategory category() { return AppCategory.OTHER; }
 
     default int screenDepth() { return 0; }
+    default int badge() { return 0; }
 }

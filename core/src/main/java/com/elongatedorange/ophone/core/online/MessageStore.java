@@ -26,6 +26,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -34,6 +35,7 @@ import java.util.stream.Stream;
 
 public final class MessageStore {
     static final int MAX_PER_THREAD = 500;
+    static final int NOTE_MAX = 400;
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9-]{1,64}");
     private static final Pattern PHOTO_FILE = Pattern.compile("[a-z0-9-]{1,64}\\.jpg");
     private static final Pattern PHOTO_ID = Pattern.compile("[0-9a-f]{16}");
@@ -198,6 +200,47 @@ public final class MessageStore {
         t.messages.set(i, t.messages.get(i).withStatus(s, replacement));
         save(peer, t);
         version++;
+    }
+
+    public void annotate(UUID peer, String id, String note) {
+        ThreadData t = load(peer);
+        int i = indexOf(t, id);
+        String kept = note == null || note.length() > NOTE_MAX || !showable(note) ? null : note;
+        if (i < 0 || Objects.equals(t.messages.get(i).note(), kept)) {
+            return;
+        }
+        t.messages.set(i, t.messages.get(i).withNote(kept));
+        save(peer, t);
+        version++;
+    }
+
+    public void setPlain(UUID peer, String id, boolean plain) {
+        ThreadData t = load(peer);
+        int i = indexOf(t, id);
+        if (i < 0 || t.messages.get(i).plain() == plain) {
+            return;
+        }
+        t.messages.set(i, t.messages.get(i).withPlain(plain));
+        save(peer, t);
+        version++;
+    }
+
+    public boolean remove(UUID peer, String id) {
+        ThreadData t = load(peer);
+        int i = indexOf(t, id);
+        if (i < 0) {
+            return false;
+        }
+        ChatMessage gone = t.messages.remove(i);
+        int unreadBefore = t.unread;
+        t.unread = Math.min(t.unread, receivedCount(t));
+        if (!save(peer, t)) {
+            t.messages.add(i, gone);
+            t.unread = unreadBefore;
+            return false;
+        }
+        version++;
+        return true;
     }
 
     public int unread(UUID peer) {
@@ -392,19 +435,25 @@ public final class MessageStore {
         String videoFile = optional(o, "video", VIDEO_FILE);
         String sender = optional(o, "sender", SENDER);
         JsonElement rejected = o.get("photoRejected");
+        JsonElement system = o.get("system");
+        JsonElement plain = o.get("plain");
         if (id == null || id.isBlank() || text == null || status == null || mine == null || at == null
                 || INVALID.equals(photoFile) || INVALID.equals(photoId) || INVALID.equals(videoFile)
                 || INVALID.equals(sender)
-                || (rejected != null && !(rejected instanceof JsonPrimitive r && r.isBoolean()))) {
+                || (rejected != null && !(rejected instanceof JsonPrimitive r && r.isBoolean()))
+                || (system != null && !(system instanceof JsonPrimitive y && y.isBoolean()))
+                || (plain != null && !(plain instanceof JsonPrimitive q && q.isBoolean()))) {
             return null;
         }
+        boolean systemLine = system != null && system.getAsBoolean();
         ChatMessage.Status s;
         try {
             s = ChatMessage.Status.valueOf(status);
         } catch (IllegalArgumentException ex) {
             return null;
         }
-        if (mine == (s == ChatMessage.Status.RECEIVED) || (photoId != null && !mine)) {
+        if (mine == (s == ChatMessage.Status.RECEIVED) || (photoId != null && !mine)
+                || systemLine && (mine || photoFile != null || videoFile != null || o.has("card"))) {
             return null;
         }
         String card = null;
@@ -420,7 +469,13 @@ public final class MessageStore {
             s = ChatMessage.Status.FAILED;
         }
         return new ChatMessage(id, mine, at, text, photoFile, s, photoId, rejected != null && rejected.getAsBoolean(),
-                card, mine ? null : sender, videoFile);
+                card, mine ? null : sender, videoFile, systemLine, note(o),
+                plain != null && plain.getAsBoolean() && !systemLine);
+    }
+
+    private static String note(JsonObject o) {
+        String note = string(o, "note");
+        return note != null && note.length() <= NOTE_MAX && showable(note) ? note : null;
     }
 
     static boolean storableCard(String card) {
@@ -429,6 +484,7 @@ public final class MessageStore {
                 case Card.Location c -> showable(c.label());
                 case Card.LiveStart c -> showable(c.label());
                 case Card.Duel c -> false;
+                case Card.OgPost c -> !c.postId().isBlank();
             };
         } catch (ProtocolException | RuntimeException e) {
             return false;
@@ -494,6 +550,15 @@ public final class MessageStore {
             }
             if (m.sender() != null) {
                 o.addProperty("sender", m.sender());
+            }
+            if (m.system()) {
+                o.addProperty("system", true);
+            }
+            if (m.note() != null) {
+                o.addProperty("note", m.note());
+            }
+            if (m.plain()) {
+                o.addProperty("plain", true);
             }
             o.addProperty("status", m.status().name());
             array.add(o);

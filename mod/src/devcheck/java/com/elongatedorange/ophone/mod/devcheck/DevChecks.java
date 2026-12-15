@@ -21,5 +21,6 @@ public final class DevChecks implements DevCheck {
         DevDuelCheck.registerIfRequested(out);
         DevBoatsCheck.registerIfRequested(out);
         DevChessCheck.registerIfRequested(out);
+        DevOgCheck.registerIfRequested(out);
     }
 }

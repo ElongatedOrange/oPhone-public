@@ -17,6 +17,8 @@ import com.elongatedorange.ophone.core.games.dash.Mount;
 import com.elongatedorange.ophone.core.input.FocusGuard;
 import com.elongatedorange.ophone.core.input.PointerMapper;
 import com.elongatedorange.ophone.core.online.JdkWsTransport;
+import com.elongatedorange.ophone.core.online.OgHttp;
+import com.elongatedorange.ophone.core.online.OgMedia;
 import com.elongatedorange.ophone.core.online.Online;
 import com.elongatedorange.ophone.core.online.OnlineClient;
 import com.elongatedorange.ophone.core.online.OnlineConfig;
@@ -80,6 +82,10 @@ public class OPhoneClient implements ClientModInitializer {
     private static final WorldCapture worldCapture = new WorldCapture();
     private static PhotoTextures photoTextures;
     private static com.elongatedorange.ophone.mod.render.ClipTextures clipTextures;
+    private static com.elongatedorange.ophone.mod.render.ClipTextures reelTextures;
+    private static com.elongatedorange.ophone.mod.render.ClipTextures draftTextures;
+    private static OgMedia ogMedia;
+    private static final long REEL_UNSEEN_NANOS = 2_000_000_000L;
     private static final DistinctFailures appFailures = new DistinctFailures();
     private static Online online;
     private static McAccountInfo accountInfo;
@@ -113,6 +119,12 @@ public class OPhoneClient implements ClientModInitializer {
     public static PhotoTextures photoTextures() { return photoTextures; }
 
     public static com.elongatedorange.ophone.mod.render.ClipTextures clipTextures() { return clipTextures; }
+
+    public static com.elongatedorange.ophone.mod.render.ClipTextures reelTextures() { return reelTextures; }
+
+    public static com.elongatedorange.ophone.mod.render.ClipTextures draftTextures() { return draftTextures; }
+
+    public static OgMedia ogMedia() { return ogMedia; }
 
     public static CallVideoTextures callVideoTextures() { return callVideoTextures; }
 
@@ -154,12 +166,16 @@ public class OPhoneClient implements ClientModInitializer {
         videoCapture.registerReloadListener();
         online.setClips(context.clips());
         clipTextures = new com.elongatedorange.ophone.mod.render.ClipTextures(OPhoneClient::clipFile);
+        draftTextures = new com.elongatedorange.ophone.mod.render.ClipTextures(OPhoneClient::clipFile, false);
         context.clips().setDeleteListener(id -> Minecraft.getInstance().schedule(() -> {
             clipTextures.release(id);
+            draftTextures.release(id);
             photoTextures.release(id);
         }));
+        reelTextures = new com.elongatedorange.ophone.mod.render.ClipTextures(ogMedia::reelFile, false);
         photoTextures = new PhotoTextures(id -> context.photos().path(id).or(() -> context.clips().poster(id)),
-                (peer, file) -> online.messages().flatMap(store -> store.photoPath(peer, file)));
+                (peer, file) -> online.messages().flatMap(store -> store.photoPath(peer, file)),
+                ogMedia::thumbFile, ogMedia::photoFile);
         context.photos().setDeleteListener(id -> Minecraft.getInstance().schedule(() -> photoTextures.release(id)));
         Clock clock = Clock.systemDefaultZone();
         MapsApp maps = new MapsApp(clock);
@@ -179,11 +195,20 @@ public class OPhoneClient implements ClientModInitializer {
         apps.add(new com.elongatedorange.ophone.core.apps.NotesApp(
                 new com.elongatedorange.ophone.core.data.NoteStore(dataDir.resolve("notes")), clock));
         apps.add(new com.elongatedorange.ophone.core.apps.CalculatorApp());
+        com.elongatedorange.ophone.core.apps.og.OrangeGramApp orangeGram =
+                new com.elongatedorange.ophone.core.apps.og.OrangeGramApp(clock);
+        apps.add(orangeGram);
+        orangeGram.attach(online, context.notifications());
+        messages.setPostOpener(postId -> {
+            context.openApp(com.elongatedorange.ophone.core.apps.og.OrangeGramApp.ID);
+            orangeGram.openTarget(com.elongatedorange.ophone.core.apps.og.OrangeGramApp.POST_TARGET + postId);
+        });
         boolean devLoadout = Boolean.getBoolean("ophone.dashFull") || System.getProperty("ophone.devDashCheck") != null;
         apps.addAll(devLoadout ? SoloGames.all(devDashLoadout()) : SoloGames.all());
         PhoneOS os = new PhoneOS(context, apps,
                 Set.of(MessagesApp.ID, CallApp.ID, CameraApp.ID, SettingsApp.ID), clock);
         context.setAppOpener(os::openApp);
+        orangeGram.setLeave(os::back);
         com.elongatedorange.ophone.core.ui.Motion.enable(System::nanoTime);
         os.setFailureReporter(OPhoneClient::reportAppFailure);
         session = new PhoneSession(new PhoneController(), os);
@@ -219,8 +244,11 @@ public class OPhoneClient implements ClientModInitializer {
             }
             screenTarget.close();
             worldCapture.close();
+            context.reelPlayer().stop();
             photoTextures.close();
             clipTextures.close();
+            reelTextures.close();
+            draftTextures.close();
             callVideoTextures.close();
             surfaceMap.close();
             callMedia.close();
@@ -264,6 +292,9 @@ public class OPhoneClient implements ClientModInitializer {
         session.tick();
         focusInput.tick();
         worldCapture.tick();
+        context.tickReels(mc, controller().state() == PhoneState.AWAY);
+        reelTextures.releaseUnseenFor(REEL_UNSEEN_NANOS);
+        draftTextures.releaseUnseenFor(REEL_UNSEEN_NANOS);
         updates.tick(context.settings().onlineConsent(), context.notifications());
         callMedia.tick(context.settings().onlineConsent(), updates.callLibraryReady());
         audioChoices.tick(callMedia.engine(), context.settings());
@@ -296,9 +327,15 @@ public class OPhoneClient implements ClientModInitializer {
         client.onStatus(status -> LOGGER.info("oPhone online status: {}", status));
         presence = new PresenceLink(client, gate);
         LOGGER.info("oPhone control server: {}", uri);
-        return new Online(client, gate, dataDir.resolve("accounts"), context.photos(), context.notifications(),
-                context::updateSettings, System::currentTimeMillis, context::background, context::settings,
-                callMedia::engine, context.scores(), context::playerName, context::position);
+        Online made = new Online(client, gate, dataDir.resolve("accounts"), context.photos(),
+                context.notifications(), context::updateSettings, System::currentTimeMillis, context::background,
+                context::settings, callMedia::engine, context.scores(), context::playerName, context::position);
+        OgHttp ogHttp = new OgHttp(client.endpoint());
+        ogMedia = new OgMedia(ogHttp, client::sessionToken, dataDir, System::currentTimeMillis);
+        made.og().uploadThrough(ogHttp);
+        made.setOgMedia(ogMedia);
+        context.setOgMedia(ogMedia);
+        return made;
     }
 
     public static boolean phoneHidden(Minecraft mc) {

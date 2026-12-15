@@ -30,12 +30,13 @@ import java.util.function.Supplier;
 public final class Calls {
     public enum Phase { IDLE, OUTGOING, INCOMING, CONNECTING, ACTIVE, ENDED }
 
-    public enum Problem { NONE, NO_ENGINE, OFFLINE, BUSY, NOT_CONTACT, RATE_LIMITED, UNAVAILABLE }
+    public enum Problem { NONE, NO_ENGINE, OFFLINE, BUSY, NOT_CONTACT, RATE_LIMITED, UNAVAILABLE, CODE_CHANGED }
 
     static final String APP_ID = "ocall";
     static final String APP_TITLE = "oCall";
     static final String MISSED_TITLE = "Missed call";
     static final String FAILED_TITLE = "Call failed.";
+    public static final String NOT_VERIFIED_TITLE = "Call could not be verified";
     static final String LOG_DAMAGED = "Some calls could not be loaded";
     static final String LEFT_WORLD_TITLE = "Call ended";
     static final String LEFT_WORLD_BODY = "You left the world.";
@@ -66,6 +67,8 @@ public final class Calls {
     private final Supplier<Settings> settings;
     private final LongSupplier nowMillis;
     private final Supplier<CallLog> log;
+    private final CallSecurity security;
+    private boolean notVerifiable;
     private final CallLinks links;
 
     private long ticks;
@@ -122,6 +125,12 @@ public final class Calls {
 
     public Calls(OnlineClient client, Contacts contacts, Supplier<MediaEngine> engine, NotificationCenter notifications,
                  Supplier<Settings> settings, LongSupplier nowMillis, Supplier<CallLog> log) {
+        this(client, contacts, engine, notifications, settings, nowMillis, log, CallSecurity.NONE);
+    }
+
+    public Calls(OnlineClient client, Contacts contacts, Supplier<MediaEngine> engine, NotificationCenter notifications,
+                 Supplier<Settings> settings, LongSupplier nowMillis, Supplier<CallLog> log, CallSecurity security) {
+        this.security = security;
         this.client = client;
         this.contacts = contacts;
         this.engines = engine;
@@ -134,9 +143,34 @@ public final class Calls {
             public void signal(UUID peer, SignalKind kind, String data) {
                 guard(() -> {
                     if (callId != null && inCall()) {
-                        client.send(new C2S.CallSignal(callId, peer, kind, data));
+                        String proof = kind == SignalKind.CANDIDATE ? null
+                                : security.sign(callId, peer, kind, data).orElse(null);
+                        client.send(new C2S.CallSignal(callId, peer, kind, data, proof));
                     }
                 });
+            }
+
+            @Override
+            public CallSecurity.Verdict check(S2C.CallSignal s) {
+                try {
+                    return security.check(s.callId(), s.from(), s.kind(), s.data(), s.proof());
+                } catch (RuntimeException e) {
+                    return CallSecurity.Verdict.REFUSED;
+                }
+            }
+
+            @Override
+            public void refused(UUID peer) {
+                guard(() -> couldNotVerify(peer));
+            }
+
+            @Override
+            public boolean held(UUID peer) {
+                try {
+                    return security.held(peer);
+                } catch (RuntimeException e) {
+                    return true;
+                }
             }
 
             @Override
@@ -163,15 +197,22 @@ public final class Calls {
         }
         List<CallView.Participant> others = new ArrayList<>();
         UUID me = self();
+        boolean doubtful = false;
+        boolean unencrypted = false;
+        boolean codeChanged = false;
         for (S2C.CallMember m : members) {
             if (!m.uuid().equals(me)) {
                 others.add(new CallView.Participant(m.uuid(), nameOf(m.uuid(), m.name()), m.micOn(), m.cameraOn(),
                         m.attached(), links.state(m.uuid())));
+                doubtful |= m.attached() && !links.verified(m.uuid());
+                unencrypted |= m.attached() && links.plain(m.uuid());
+                codeChanged |= security.codeChanged(m.uuid());
             }
         }
         List<UUID> ring = haveState || incoming ? ringing : targets;
         return Optional.of(new CallView(callId, incoming, videoAllowed, others, ring, ringNames,
-                activeAt >= 0 ? activeAt : beganAt, secondsLeft, phase == Phase.ENDED ? endedReason : null));
+                activeAt >= 0 ? activeAt : beganAt, secondsLeft, phase == Phase.ENDED ? endedReason : null,
+                links.allVerified() && !doubtful, notVerifiable, unencrypted, codeChanged));
     }
 
     public List<LiveCall> liveCalls() {
@@ -310,6 +351,9 @@ public final class Calls {
                     return refuse(Problem.NOT_CONTACT);
                 }
             }
+            if (to.stream().anyMatch(security::held)) {
+                return refuse(Problem.CODE_CHANGED);
+            }
             MediaEngine e = usableEngine();
             if (e == null) {
                 return refuse(Problem.NO_ENGINE);
@@ -341,6 +385,10 @@ public final class Calls {
             }
             if (client.status() != OnlineStatus.ONLINE) {
                 problem = Problem.OFFLINE;
+                return;
+            }
+            if (anyoneHeld(members) || (caller != null && security.held(caller))) {
+                problem = Problem.CODE_CHANGED;
                 return;
             }
             MediaEngine e = usableEngine();
@@ -379,6 +427,9 @@ public final class Calls {
             }
             if (client.status() != OnlineStatus.ONLINE) {
                 return refuse(Problem.OFFLINE);
+            }
+            if (anyoneHeld(l.members())) {
+                return refuse(Problem.CODE_CHANGED);
             }
             MediaEngine e = usableEngine();
             if (e == null) {
@@ -924,6 +975,10 @@ public final class Calls {
     }
 
     private void fail(EndReason reason) {
+        fail(reason, FAILED_TITLE);
+    }
+
+    private void fail(EndReason reason, String title) {
         try {
             if (phase == Phase.INCOMING) {
                 client.send(new C2S.CallAnswer(callId, false));
@@ -942,7 +997,7 @@ public final class Calls {
             clear();
         }
         if (wasLive) {
-            notifications.post(new Notification(APP_ID, FAILED_TITLE, "", nowMillis.getAsLong()));
+            notifications.post(new Notification(APP_ID, title, "", nowMillis.getAsLong()));
         }
     }
 
@@ -954,6 +1009,35 @@ public final class Calls {
         try {
             e.setCamera(null);
         } catch (RuntimeException ignored) {
+        }
+    }
+
+    public boolean verified(UUID peer) {
+        return links.verified(peer);
+    }
+
+    private boolean anyoneHeld(List<S2C.CallMember> who) {
+        if (who == null) {
+            return false;
+        }
+        for (S2C.CallMember m : who) {
+            if (m != null && m.uuid() != null && security.held(m.uuid())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void couldNotVerify(UUID peer) {
+        if (!inCall()) {
+            return;
+        }
+        if (links.isEmpty()) {
+            fail(EndReason.CONNECTION_LOST, NOT_VERIFIED_TITLE);
+            notVerifiable = phase == Phase.ENDED;
+        } else {
+            notifications.post(new Notification(APP_ID, NOT_VERIFIED_TITLE, nameOf(peer, null),
+                    nowMillis.getAsLong()));
         }
     }
 
@@ -986,6 +1070,7 @@ public final class Calls {
     private void clear() {
         stopCamera();
         links.closeAll();
+        notVerifiable = false;
         phase = Phase.IDLE;
         engine = null;
         callId = null;

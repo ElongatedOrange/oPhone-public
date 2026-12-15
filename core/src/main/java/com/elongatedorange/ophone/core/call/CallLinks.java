@@ -19,6 +19,16 @@ final class CallLinks {
         void signal(UUID peer, SignalKind kind, String data);
 
         void linkState(UUID peer, PeerLink.State state);
+
+        default CallSecurity.Verdict check(S2C.CallSignal signal) {
+            return CallSecurity.Verdict.PLAIN;
+        }
+
+        default void refused(UUID peer) {}
+
+        default boolean held(UUID peer) {
+            return false;
+        }
     }
 
     static final int CONNECTING_TICKS = 30 * Calls.TICKS_PER_SECOND;
@@ -29,6 +39,7 @@ final class CallLinks {
         PeerLink link;
         PeerLink.State state = PeerLink.State.CONNECTING;
         long connectingSince;
+        CallSecurity.Verdict verdict;
 
         Entry(UUID peer) {
             this.peer = peer;
@@ -77,7 +88,7 @@ final class CallLinks {
                 continue;
             }
             if (m.uuid().equals(self) || links.containsKey(m.uuid())
-                    || givenUp.getOrDefault(m.uuid(), 0) >= MAX_GIVE_UPS) {
+                    || givenUp.getOrDefault(m.uuid(), 0) >= MAX_GIVE_UPS || events.held(m.uuid())) {
                 continue;
             }
             Entry e = new Entry(m.uuid());
@@ -94,14 +105,45 @@ final class CallLinks {
         if (e == null || e.link == null || s.kind() == null) {
             return;
         }
-        if (s.kind() == SignalKind.CANDIDATE) {
+        if (events.held(e.peer)) {
+            refuse(e);
+        } else if (s.kind() == SignalKind.CANDIDATE) {
             if (IceRules.candidateAllowed(s.data())) {
                 e.link.remoteCandidate(s.data());
             }
         } else if (IceRules.sdpAllowed(s.data())) {
+            CallSecurity.Verdict verdict = events.check(s);
+            if (verdict == null || verdict == CallSecurity.Verdict.REFUSED) {
+                refuse(e);
+                return;
+            }
+            e.verdict = verdict;
             e.link.remoteDescription(s.kind(), s.data());
         }
     }
+
+    private void refuse(Entry e) {
+        links.remove(e.peer);
+        close(e);
+        gone(e.peer);
+        givenUp.put(e.peer, MAX_GIVE_UPS);
+        events.refused(e.peer);
+    }
+
+    boolean allVerified() {
+        return !links.isEmpty() && links.values().stream().allMatch(e -> e.verdict == CallSecurity.Verdict.VERIFIED);
+    }
+
+    boolean verified(UUID peer) {
+        Entry e = links.get(peer);
+        return e != null && e.verdict == CallSecurity.Verdict.VERIFIED;
+    }
+
+    boolean plain(UUID peer) {
+        Entry e = links.get(peer);
+        return e != null && e.verdict == CallSecurity.Verdict.PLAIN;
+    }
+
 
     PeerLink.State state(UUID peer) {
         Entry e = links.get(peer);

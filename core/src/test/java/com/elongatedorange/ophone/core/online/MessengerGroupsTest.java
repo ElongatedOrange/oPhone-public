@@ -68,7 +68,7 @@ class MessengerGroupsTest {
     void aGroupMessageFromSomeoneWhoIsNotAContactLandsInTheGroupThread() {
         h.receive(new S2C.Message("s1", EVE, 5L, "hi all", null, null, CREW, null));
 
-        List<ChatMessage> thread = store().thread(CREW);
+        List<ChatMessage> thread = said(CREW);
         assertEquals(1, thread.size());
         assertEquals("hi all", thread.getFirst().text());
         assertEquals(EVE.toString(), thread.getFirst().sender());
@@ -85,8 +85,12 @@ class MessengerGroupsTest {
         UUID stranger = UUID.fromString("00000000-0000-0000-0000-00000000dddd");
         h.receive(new S2C.Message("s1", stranger, 5L, "let me in", null, null, CREW, null));
 
-        assertTrue(store().thread(CREW).isEmpty());
+        assertTrue(said(CREW).isEmpty());
         assertEquals(List.of(new C2S.Ack("s1")), h.sent(C2S.Ack.class));
+    }
+
+    private List<ChatMessage> said(UUID thread) {
+        return store().thread(thread).stream().filter(m -> !m.system()).toList();
     }
 
     @Test

@@ -26,7 +26,7 @@ public final class ClipRecorder implements FrameSink {
     public static final long MAX_MILLIS = 60_000;
     public static final long STALLED_NANOS = 4_000_000_000L;
     static final long MAX_GAP_NANOS = 200_000_000L;
-    static final float QUALITY = 0.82f;
+    public static final float QUALITY = 0.82f;
     private static final int QUEUE = 4;
     private static final byte[] END = new byte[0];
 
@@ -99,6 +99,23 @@ public final class ClipRecorder implements FrameSink {
                 int i = (int) in;
                 float part = in - i;
                 sound[out] += Math.round((mono[i] * (1f - part) + mono[i + 1] * part) * volume);
+            }
+            soundEnd = Math.max(soundEnd, out);
+        }
+    }
+
+    @Override
+    public void addSound(long atSample, short[] mono, int count) {
+        if (ending || mono == null || count <= 0 || count > mono.length || atSample >= SOUND_SAMPLES
+                || atSample <= -(long) count) {
+            return;
+        }
+        int from = atSample < 0 ? (int) -atSample : 0;
+        int out = (int) Math.max(0, atSample);
+        synchronized (soundLock) {
+            if (sound == null) sound = new int[SOUND_SAMPLES];
+            for (int in = from; in < count && out < SOUND_SAMPLES; in++, out++) {
+                sound[out] += mono[in];
             }
             soundEnd = Math.max(soundEnd, out);
         }

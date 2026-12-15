@@ -337,7 +337,7 @@ public final class PhoneOS {
             guardScreen("the lock screen", tape, canvas -> lockScreen.draw(canvas, ctx.settings(), recent));
         } else if (who == HOME) {
             guardScreen("the home screen", tape,
-                    canvas -> home.draw(canvas, ctx.settings(), ctx.notifications()::count));
+                    canvas -> home.draw(canvas, ctx.settings(), this::badge));
         } else {
             App app = (App) who;
             try {
@@ -797,6 +797,20 @@ public final class PhoneOS {
         App app = foreground;
         Set<GameInput> wanted = ask(app, "gameInputs", app::gameInputs, Set.<GameInput>of());
         return wanted == null ? Set.of() : wanted;
+    }
+
+    private int badge(String appId) {
+        int count = ctx.notifications().count(appId);
+        for (App app : apps) {
+            if (app.id().equals(appId)) {
+                try {
+                    count = Math.max(count, app.badge());
+                } catch (RuntimeException | LinkageError e) {
+                    return count;
+                }
+            }
+        }
+        return count;
     }
 
     private void call(App app, String what, Runnable action) {

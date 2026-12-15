@@ -30,9 +30,22 @@ public final class Codec {
             "Contact.uuid", "Message.text", "Message.photoBase64", "CallIncoming.ringing",
             "Send.card", "Message.card", "Location.serverHash", "LiveStart.serverHash",
             "LiveUpdate.serverHash", "LiveLocation.serverHash", "AuthFailed.until", "Closing.until",
-            "Send.group", "Send.video", "Message.group", "Message.video");
+            "Send.group", "Send.video", "Message.group", "Message.video",
+            "OgPublish.music", "OgFeed.cursor", "OgProfileGet.cursor", "OgCommentsGet.cursor",
+            "OgCommentAdd.parent", "OgActivityGet.cursor", "OgReport.postId", "OgReport.commentId",
+            "OgPosts.next", "OgProfile.next", "OgCommentList.next", "OgActivity.next", "OgPost.music",
+            "OgComment.parent", "OgComment.replyTo", "OgComment.replyToName", "OgEvent.postId",
+            "OgEvent.commentId", "OgEvent.snippet",
+            "Send.sealed", "Send.hint", "Send.liveMinutes", "Send.keys",
+            "Message.sealed", "Message.hint", "Message.liveMinutes", "Message.key", "Message.sealId", "Sent.skipped",
+            "AccountKey.sealKey", "AccountKey.signKey", "AccountKey.sealKeySignature",
+            "CallSignal.proof", "LiveUpdate.to", "LiveUpdate.sealed", "LiveUpdate.dimension", "LiveUpdate.label",
+            "LiveLocation.sealed", "LiveLocation.dimension", "LiveLocation.label");
 
     private static final Set<String> DEFAULT_FALSE = Set.of("Presence.mainHand", "Peer.mainHand");
+
+    private static final Set<String> ZERO_WHEN_SEALED = Set.of("LiveUpdate.x", "LiveUpdate.y", "LiveUpdate.z",
+            "LiveLocation.x", "LiveLocation.y", "LiveLocation.z");
 
     private static final Set<String> ROOM_HASH = Set.of("Peers.serverHash", "PeerUpdate.serverHash");
     private static final java.util.regex.Pattern HEX64 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
@@ -55,7 +68,31 @@ public final class Codec {
             Map.entry("chunk", Limits.BLOB_CHUNK_CHARS_MAX),
             Map.entry("blobId", Limits.BLOB_ID_MAX),
             Map.entry("video", Limits.BLOB_ID_MAX),
-            Map.entry("title", Limits.GROUP_TITLE_MAX));
+            Map.entry("title", Limits.GROUP_TITLE_MAX),
+            Map.entry("caption", Limits.OG_CAPTION_MAX),
+            Map.entry("body", Limits.OG_COMMENT_MAX),
+            Map.entry("bio", Limits.OG_BIO_MAX),
+            Map.entry("overlay", Limits.OG_OVERLAY_MAX),
+            Map.entry("music", Limits.OG_MUSIC_MAX),
+            Map.entry("postId", Limits.OG_ID_MAX),
+            Map.entry("commentId", Limits.OG_ID_MAX),
+            Map.entry("uploadId", Limits.OG_ID_MAX),
+            Map.entry("parent", Limits.OG_ID_MAX),
+            Map.entry("seen", Limits.OG_ID_MAX),
+            Map.entry("finished", Limits.OG_ID_MAX),
+            Map.entry("cursor", Limits.OG_CURSOR_MAX),
+            Map.entry("next", Limits.OG_CURSOR_MAX),
+            Map.entry("snippet", Limits.OG_SNIPPET_MAX),
+            Map.entry("authorName", Limits.NAME_MAX),
+            Map.entry("replyToName", Limits.NAME_MAX),
+            Map.entry("actorName", Limits.NAME_MAX),
+            Map.entry("sealed", Limits.SEALED_MAX),
+            Map.entry("key", Limits.WRAPPED_KEY_MAX),
+            Map.entry("proof", Limits.PROOF_MAX),
+            Map.entry("sealId", Limits.CLIENT_MSG_ID_MAX),
+            Map.entry("sealKey", Limits.KEY_BASE64_MAX),
+            Map.entry("signKey", Limits.KEY_BASE64_MAX),
+            Map.entry("sealKeySignature", Limits.SIGNATURE_BASE64_MAX));
 
     private static final int RELAY_URLS_MAX = 4;
     private static final int RELAY_FIELD_MAX = 256;
@@ -95,8 +132,14 @@ public final class Codec {
 
     private static void writeComponents(Record r, JsonObject o) {
         try {
+            boolean sealedPlace = r instanceof C2S.LiveUpdate u && u.sealed() != null
+                    || r instanceof S2C.LiveLocation l && l.sealed() != null;
             for (RecordComponent c : r.getClass().getRecordComponents()) {
                 Object v = c.getAccessor().invoke(r);
+                if (sealedPlace && ZERO_WHEN_SEALED.contains(r.getClass().getSimpleName() + "." + c.getName())
+                        && Integer.valueOf(0).equals(v)) {
+                    continue;
+                }
                 if (v != null) {
                     o.add(c.getName(), toJson(v));
                 }
@@ -179,6 +222,9 @@ public final class Codec {
             JsonElement e = o.get(c.getName());
             if (e == null && DEFAULT_FALSE.contains(type.getSimpleName() + "." + c.getName())) {
                 args[i] = false;
+            } else if (e == null && o.has("sealed")
+                    && ZERO_WHEN_SEALED.contains(type.getSimpleName() + "." + c.getName())) {
+                args[i] = 0;
             } else if (e == null || e.isJsonNull()) {
                 if (!NULLABLE.contains(type.getSimpleName() + "." + c.getName())) {
                     throw new ProtocolException("missing field " + c.getName());
@@ -211,8 +257,8 @@ public final class Codec {
                     throw new ProtocolException("call targets must be 1 to " + (Limits.CALL_MAX_MEMBERS - 1) + " distinct players");
                 }
             }
-            case C2S.CallSignal m -> checkSignal(m.kind(), m.data());
-            case S2C.CallSignal m -> checkSignal(m.kind(), m.data());
+            case C2S.CallSignal m -> checkSignal(m.kind(), m.data(), m.proof());
+            case S2C.CallSignal m -> checkSignal(m.kind(), m.data(), m.proof());
             case C2S.ReportCall m -> {
                 if (m.durationSeconds() < 0) {
                     throw new ProtocolException("negative call duration");
@@ -240,8 +286,46 @@ public final class Codec {
             case C2S.Send m -> {
                 checkCard(m.card());
                 if (m.video() != null) checkBlobId(m.video());
+                checkSealed(m.sealed(), m.hint(), m.liveMinutes(), m.text(), m.photoBase64(), m.card());
+                checkWrappedKeys(m);
+                if (m.sealed() != null && !sealIdAllowed(m.clientMsgId())) {
+                    throw new ProtocolException("a sealed message needs an id its recipient can be told");
+                }
             }
-            case S2C.Message m -> checkCard(m.card());
+            case S2C.Message m -> {
+                checkCard(m.card());
+                checkSealed(m.sealed(), m.hint(), m.liveMinutes(), m.text(), m.photoBase64(), m.card());
+                if ((m.key() != null) != (m.sealed() != null && m.group() != null)) {
+                    throw new ProtocolException("a wrapped key comes with a sealed group message and only then");
+                }
+                if (m.key() != null && m.key().isEmpty()) {
+                    throw new ProtocolException("field key is empty");
+                }
+                if (m.sealId() != null && (m.sealed() == null || !sealIdAllowed(m.sealId()))) {
+                    throw new ProtocolException("a seal id comes with a sealed message and is well formed");
+                }
+            }
+            case S2C.Sent m -> {
+                if (m.skipped() != null) checkMax("skipped", m.skipped().size(), Limits.GROUP_MEMBERS_MAX);
+            }
+            case C2S.KeyPublish m -> checkKeys(m.sealKey(), m.signKey(), m.sealKeySignature());
+            case C2S.KeysGet m -> {
+                if (m.of().isEmpty() || m.of().size() > Limits.KEYS_PER_REQUEST_MAX
+                        || new java.util.HashSet<>(m.of()).size() != m.of().size()) {
+                    throw new ProtocolException("keys are asked for 1 to " + Limits.KEYS_PER_REQUEST_MAX
+                            + " distinct players");
+                }
+            }
+            case S2C.Keys m -> checkMax("list", m.list().size(), Limits.KEYS_PER_REQUEST_MAX);
+            case S2C.AccountKey m -> {
+                boolean any = m.sealKey() != null || m.signKey() != null || m.sealKeySignature() != null;
+                if (any) {
+                    if (m.sealKey() == null || m.signKey() == null || m.sealKeySignature() == null) {
+                        throw new ProtocolException("an account's keys come together or not at all");
+                    }
+                    checkKeys(m.sealKey(), m.signKey(), m.sealKeySignature());
+                }
+            }
             case C2S.BlobPart m -> checkPart(m.blobId(), m.index(), m.total(), m.chunk());
             case S2C.BlobPart m -> checkPart(m.blobId(), m.index(), m.total(), m.chunk());
             case C2S.GroupCreate m -> {
@@ -272,8 +356,14 @@ public final class Codec {
                 }
                 checkMax("data", c.data().length(), Limits.DUEL_DATA_MAX);
             }
-            case C2S.LiveUpdate m -> checkPlace(m.x(), m.y(), m.z(), m.dimension(), m.serverHash(), m.label());
-            case S2C.LiveLocation m -> checkPlace(m.x(), m.y(), m.z(), m.dimension(), m.serverHash(), m.label());
+            case C2S.LiveUpdate m -> {
+                if ((m.to() != null) != (m.sealed() != null)) {
+                    throw new ProtocolException("a sealed position names its one recipient and only then");
+                }
+                checkLive(m.sealed(), m.x(), m.y(), m.z(), m.dimension(), m.serverHash(), m.label());
+            }
+            case S2C.LiveLocation m ->
+                checkLive(m.sealed(), m.x(), m.y(), m.z(), m.dimension(), m.serverHash(), m.label());
             case C2S.ScoreSubmit m -> {
                 checkNotNegative("score", m.score());
                 checkNotNegative("seconds", m.seconds());
@@ -285,8 +375,91 @@ public final class Codec {
                 checkNotNegative("myRank", m.myRank());
                 checkNotNegative("myBest", m.myBest());
             }
+            case S2C.OgPost m -> checkMax("id", m.id().length(), Limits.OG_ID_MAX);
+            case S2C.OgComment m -> checkMax("id", m.id().length(), Limits.OG_ID_MAX);
+            case Card.OgPost c -> checkMax("caption", c.caption().length(), Limits.OG_CARD_CAPTION_MAX);
             default -> { }
         }
+    }
+
+    private static void checkSealed(String sealed, MessageHint hint, Integer liveMinutes, String text, String photo,
+            String card) throws ProtocolException {
+        if (sealed == null) {
+            if (hint != null || liveMinutes != null) {
+                throw new ProtocolException("a hint belongs to a sealed message");
+            }
+            return;
+        }
+        if (sealed.isEmpty()) {
+            throw new ProtocolException("field sealed is empty");
+        }
+        if (text != null || photo != null || card != null) {
+            throw new ProtocolException("a sealed message carries no readable content");
+        }
+        if (hint == null) {
+            throw new ProtocolException("a sealed message needs a hint");
+        }
+        if ((hint == MessageHint.LIVE) != (liveMinutes != null)) {
+            throw new ProtocolException("minutes come with a live hint and only then");
+        }
+        if (liveMinutes != null && liveMinutes != 15 && liveMinutes != 60) {
+            throw new ProtocolException("a live share lasts 15 or 60 minutes");
+        }
+    }
+
+    private static void checkWrappedKeys(C2S.Send m) throws ProtocolException {
+        if ((m.keys() != null) != (m.sealed() != null && m.group() != null)) {
+            throw new ProtocolException("wrapped keys come with a sealed group message and only then");
+        }
+        if (m.keys() == null) {
+            return;
+        }
+        checkMax("keys", m.keys().size(), Limits.KEYS_PER_MESSAGE_MAX);
+        java.util.Set<UUID> seen = new java.util.HashSet<>();
+        for (C2S.WrappedKey k : m.keys()) {
+            if (k.key().isEmpty() || !seen.add(k.to())) {
+                throw new ProtocolException("wrapped keys are one per player and not empty");
+            }
+        }
+    }
+
+    private static void checkKeys(String sealKey, String signKey, String signature) throws ProtocolException {
+        checkBytes("sealKey", sealKey, Limits.KEY_BYTES);
+        checkBytes("signKey", signKey, Limits.KEY_BYTES);
+        checkBytes("sealKeySignature", signature, Limits.SIGNATURE_BYTES);
+    }
+
+    private static void checkBytes(String name, String base64, int length) throws ProtocolException {
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(base64);
+        } catch (IllegalArgumentException e) {
+            throw new ProtocolException("field " + name + " is not base64");
+        }
+        if (bytes.length != length) {
+            throw new ProtocolException("field " + name + " has the wrong length");
+        }
+    }
+
+    private static void checkLive(String sealed, int x, int y, int z, String dimension, String serverHash,
+            String label) throws ProtocolException {
+        if (sealed == null) {
+            if (dimension == null || label == null) {
+                throw new ProtocolException("a readable place needs a dimension and a label");
+            }
+            checkPlace(x, y, z, dimension, serverHash, label);
+            return;
+        }
+        if (sealed.isEmpty() || sealed.length() > Limits.LIVE_SEALED_MAX) {
+            throw new ProtocolException("field sealed is empty or too long");
+        }
+        if (x != 0 || y != 0 || z != 0 || dimension != null || serverHash != null || label != null) {
+            throw new ProtocolException("a sealed position carries no readable place");
+        }
+    }
+
+    public static boolean sealIdAllowed(String id) {
+        return id != null && id.length() <= Limits.CLIENT_MSG_ID_MAX && CALL_ID.matcher(id).matches();
     }
 
     private static void checkBlobId(String id) throws ProtocolException {
@@ -352,8 +525,11 @@ public final class Codec {
         }
     }
 
-    private static void checkSignal(SignalKind kind, String data) throws ProtocolException {
+    private static void checkSignal(SignalKind kind, String data, String proof) throws ProtocolException {
         checkMax("data", data.length(), kind == SignalKind.CANDIDATE ? Limits.CANDIDATE_MAX : Limits.SDP_MAX);
+        if (proof != null && (kind == SignalKind.CANDIDATE || proof.isEmpty())) {
+            throw new ProtocolException("a proof comes with an offer or an answer and is not empty");
+        }
     }
 
     private static void checkMax(String name, int size, int max) throws ProtocolException {
@@ -366,7 +542,7 @@ public final class Codec {
     private static Object readValue(RecordComponent c, JsonElement e) throws ProtocolException {
         String name = c.getName();
         Class<?> type = c.getType();
-        if (type == int.class) {
+        if (type == int.class || type == Integer.class) {
             return (int) integerOf(name, e, Integer.MIN_VALUE, Integer.MAX_VALUE);
         } else if (type == long.class || type == Long.class) {
             return integerOf(name, e, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -407,6 +583,19 @@ public final class Codec {
             }
             if (name.equals("rows") && e.getAsJsonArray().size() > Limits.BOARD_ROWS_MAX) {
                 throw new ProtocolException("too many score rows");
+            }
+            if (name.equals("keys") && e.getAsJsonArray().size() > Limits.KEYS_PER_MESSAGE_MAX) {
+                throw new ProtocolException("too many wrapped keys");
+            }
+            if ((name.equals("of") || c.getDeclaringRecord() == S2C.Keys.class)
+                    && e.getAsJsonArray().size() > Limits.KEYS_PER_REQUEST_MAX) {
+                throw new ProtocolException("too many keys");
+            }
+            if (name.equals("skipped") && e.getAsJsonArray().size() > Limits.GROUP_MEMBERS_MAX) {
+                throw new ProtocolException("too many skipped players");
+            }
+            if ((name.equals("seen") || name.equals("finished")) && e.getAsJsonArray().size() > Limits.OG_SEEN_MAX) {
+                throw new ProtocolException("too many seen posts");
             }
             List<Object> out = new ArrayList<>();
             for (JsonElement el : e.getAsJsonArray()) {

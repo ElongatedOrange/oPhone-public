@@ -9,6 +9,7 @@ import com.elongatedorange.ophone.core.maps.WorldPos;
 import com.elongatedorange.ophone.core.os.NotificationCenter;
 import com.elongatedorange.ophone.protocol.C2S;
 import com.elongatedorange.ophone.protocol.ContactState;
+import com.elongatedorange.ophone.protocol.Limits;
 import com.elongatedorange.ophone.protocol.S2C;
 import java.net.URI;
 import java.nio.file.Path;
@@ -60,7 +61,7 @@ public final class OnlineHarness {
                 done.accept(true);
             }
         };
-        this.client = new OnlineClient(transport, prover, URI.create("ws://localhost:8787/ws"), "0.2.0",
+        this.client = new OnlineClient(transport, prover, URI.create("ws://localhost:8787/ws"), VERSION,
                 Runnable::run, gate);
         this.online = new Online(client, gate, accountsRoot, photos, notifications,
                 change -> settings = change.apply(settings), () -> nowMillis, this::background, () -> settings,
@@ -89,6 +90,12 @@ public final class OnlineHarness {
         while (!pendingBackground.isEmpty()) {
             pendingBackground.remove(0).run();
         }
+    }
+
+    public static final String VERSION = Limits.E2E_SINCE;
+
+    public static S2C.AccountKey key(UUID who, com.elongatedorange.ophone.core.secure.PublicIdentity key) {
+        return SecureKeysTest.entry(who, key);
     }
 
     public void login(UUID account) {

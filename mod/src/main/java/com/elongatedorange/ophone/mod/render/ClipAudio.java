@@ -6,7 +6,7 @@ import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.SourceDataLine;
 
-final class ClipAudio {
+public final class ClipAudio {
     private static final long QUIET_AFTER_NANOS = 220_000_000L;
     private static final int CHUNK = ClipFile.SOUND_RATE / 50;
     private static final int DRIFT = ClipFile.SOUND_RATE / 4;
@@ -18,16 +18,31 @@ final class ClipAudio {
     private volatile long movedNanos;
     private volatile int wanted = -1;
     private volatile float volume = 1f;
+    private volatile float gain = 1f;
     private int lastFrame = -1;
 
-    ClipAudio(short[] pcm) {
+    public ClipAudio(short[] pcm) {
+        this(pcm, 1f);
+    }
+
+    public ClipAudio(short[] pcm, float gain) {
         this.pcm = pcm;
+        gain(gain);
         this.feeder = new Thread(this::feed, "oPhone video sound");
         feeder.setDaemon(true);
         feeder.start();
     }
 
-    void sync(int frame, long positionMillis, float masterVolume) {
+    public void gain(float level) {
+        gain = Math.max(0f, Math.min(1f, level));
+    }
+
+    public void hush() {
+        wanted = -1;
+        lastFrame = -1;
+    }
+
+    public void sync(int frame, long positionMillis, float masterVolume) {
         volume = Math.max(0f, Math.min(1f, masterVolume));
         if (frame == lastFrame) return;
         lastFrame = frame;
@@ -35,7 +50,7 @@ final class ClipAudio {
         movedNanos = System.nanoTime();
     }
 
-    void close() {
+    public void close() {
         closed = true;
         feeder.interrupt();
     }
@@ -67,10 +82,10 @@ final class ClipAudio {
                     line.start();
                     running = true;
                 }
-                float gain = volume;
+                float level = volume * gain;
                 for (int i = 0; i < CHUNK; i++) {
                     int at = cursor + i;
-                    int sample = at >= 0 && at < pcm.length ? Math.round(pcm[at] * gain) : 0;
+                    int sample = at >= 0 && at < pcm.length ? Math.round(pcm[at] * level) : 0;
                     bytes[2 * i] = (byte) sample;
                     bytes[2 * i + 1] = (byte) (sample >> 8);
                 }

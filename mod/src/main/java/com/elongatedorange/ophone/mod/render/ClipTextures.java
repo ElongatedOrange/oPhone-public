@@ -1,6 +1,7 @@
 package com.elongatedorange.ophone.mod.render;
 
 import com.elongatedorange.ophone.core.data.ClipFile;
+import com.elongatedorange.ophone.core.ui.PixelFilter;
 import com.elongatedorange.ophone.mod.OPhoneClient;
 import com.elongatedorange.ophone.mod.compat.Compat;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
@@ -21,14 +22,25 @@ public final class ClipTextures {
     static final int MAX_SIDE = 1280;
 
     private final Function<String, Optional<Path>> files;
+    private final boolean withSound;
     private @Nullable Player player;
     private boolean failureLogged;
+    private long viewedNanos;
 
     public ClipTextures(Function<String, Optional<Path>> files) {
+        this(files, true);
+    }
+
+    public ClipTextures(Function<String, Optional<Path>> files, boolean withSound) {
         this.files = files;
+        this.withSound = withSound;
     }
 
     public @Nullable GpuTextureView view(String id, int frame) {
+        return view(id, frame, null);
+    }
+
+    public @Nullable GpuTextureView view(String id, int frame, @Nullable PixelFilter filter) {
         Player p = player;
         if (p == null || !p.id.equals(id)) {
             if (p != null) p.close();
@@ -36,8 +48,14 @@ public final class ClipTextures {
             player = p;
             open(p);
         }
+        viewedNanos = System.nanoTime();
+        p.filter = filter;
         p.want(frame);
         return p.texture == null ? null : p.texture.getTextureView();
+    }
+
+    public void releaseUnseenFor(long nanos) {
+        if (player != null && System.nanoTime() - viewedNanos > nanos) close();
     }
 
     public void release(String id) {
@@ -78,7 +96,7 @@ public final class ClipTextures {
                 return;
             }
             p.reader = reader;
-            p.startSound();
+            if (withSound) p.startSound();
             p.pump();
         }));
     }
@@ -100,7 +118,7 @@ public final class ClipTextures {
         }
     }
 
-    private record Decoded(int frame, int width, int height, byte[] rgba) {}
+    private record Decoded(int frame, int width, int height, byte[] rgba, @Nullable PixelFilter filter) {}
 
     private final class Player {
         final String id;
@@ -109,6 +127,8 @@ public final class ClipTextures {
         @Nullable ClipAudio audio;
         int wanted;
         int shown = -1;
+        @Nullable PixelFilter filter;
+        @Nullable PixelFilter shownFilter;
         boolean decoding;
         boolean broken;
         boolean closed;
@@ -154,9 +174,10 @@ public final class ClipTextures {
             ClipFile.Reader r = reader;
             if (r == null || decoding || broken || closed || r.frames() == 0) return;
             int frame = Math.min(wanted, r.frames() - 1);
-            if (frame == shown) return;
+            PixelFilter look = filter;
+            if (frame == shown && look == shownFilter) return;
             decoding = true;
-            CompletableFuture.supplyAsync(() -> decode(r, frame), Util.backgroundExecutor())
+            CompletableFuture.supplyAsync(() -> decode(r, frame, look), Util.backgroundExecutor())
                     .whenComplete((decoded, error) -> Minecraft.getInstance().schedule(() -> {
                         decoding = false;
                         if (closed) return;
@@ -184,6 +205,7 @@ public final class ClipTextures {
             Compat.pixelBytes(texture.getPixels()).put(0, d.rgba());
             texture.upload();
             shown = d.frame();
+            shownFilter = d.filter();
         }
 
         void close() {
@@ -197,7 +219,7 @@ public final class ClipTextures {
         }
     }
 
-    private static @Nullable Decoded decode(ClipFile.Reader reader, int frame) {
+    private static @Nullable Decoded decode(ClipFile.Reader reader, int frame, @Nullable PixelFilter filter) {
         try {
             BufferedImage image = ImageIO.read(new ByteArrayInputStream(reader.frame(frame)));
             if (image == null) return null;
@@ -208,14 +230,14 @@ public final class ClipTextures {
             for (int y = 0, p = 0; y < h; y++) {
                 image.getRGB(0, y, w, 1, row, 0, w);
                 for (int x = 0; x < w; x++, p += 4) {
-                    int argb = row[x];
+                    int argb = filter == null ? row[x] : filter.apply(row[x]);
                     rgba[p] = (byte) (argb >> 16);
                     rgba[p + 1] = (byte) (argb >> 8);
                     rgba[p + 2] = (byte) argb;
                     rgba[p + 3] = (byte) 0xFF;
                 }
             }
-            return new Decoded(frame, w, h, rgba);
+            return new Decoded(frame, w, h, rgba, filter);
         } catch (IOException | RuntimeException e) {
             return null;
         }

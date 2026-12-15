@@ -29,6 +29,7 @@ final class CallUi {
     static final String NO_ENGINE = "Calls aren't available on this device.";
     static final String NETWORK_BUSY = "Network busy. Try again later.";
     static final String UNKNOWN_PLAYER = "Unknown player";
+    public static final String CODE_CHANGED = "Check their new security code in Messages first.";
 
     private CallUi() {}
 
@@ -38,6 +39,7 @@ final class CallUi {
             case NO_ENGINE -> NO_ENGINE;
             case UNAVAILABLE, RATE_LIMITED -> NETWORK_BUSY;
             case OFFLINE -> OFFLINE;
+            case CODE_CHANGED -> CODE_CHANGED;
             case NONE, BUSY, NOT_CONTACT -> null;
         };
     }
@@ -84,6 +86,40 @@ final class CallUi {
     static void centred(Canvas c, String s, float y, float size, FontWeight weight, int colour) {
         c.text(ellipsize(c, s, size, weight, Theme.SCREEN_W - 2 * PAD), Theme.SCREEN_W / 2f, y, size, weight, colour,
                 Align.CENTER);
+    }
+
+    static final float LOCK_ROOM = 14;
+
+    static void lock(Canvas c, float x, float y, float size, int colour) {
+        float top = y + size * 0.1f, body = y + size * 0.45f;
+        c.fillRect(x + 2, top, 6, 1.5f, colour);
+        c.fillRect(x + 2, top, 1.5f, body - top, colour);
+        c.fillRect(x + 6.5f, top, 1.5f, body - top, colour);
+        c.fillRoundRect(x, body, 10, size * 0.5f, 2, colour);
+    }
+
+    static void status(Canvas c, String s, String secure, boolean locked, float leftOrMinus1, float y, float size,
+                       int colour) {
+        if (secure == null) {
+            if (leftOrMinus1 < 0) {
+                centred(c, s, y, size, FontWeight.REGULAR, colour);
+            } else {
+                c.text(s, leftOrMinus1, y, size, FontWeight.REGULAR, colour, Align.LEFT);
+            }
+            return;
+        }
+        float small = size - 3, gap = 10;
+        float first = c.textWidth(s, size, FontWeight.REGULAR);
+        float total = first + gap + (locked ? LOCK_ROOM : 0) + c.textWidth(secure, small, FontWeight.REGULAR);
+        float left = leftOrMinus1 < 0 ? (Theme.SCREEN_W - total) / 2 : leftOrMinus1;
+        c.text(s, left, y, size, FontWeight.REGULAR, colour, Align.LEFT);
+        left += first + gap;
+        c.fillRoundRect(left - gap / 2 - 1, y + size / 2, 2, 2, 1, colour);
+        if (locked) {
+            lock(c, left, y + 1, small, colour);
+            left += LOCK_ROOM;
+        }
+        c.text(secure, left, y + 2, small, FontWeight.REGULAR, colour, Align.LEFT);
     }
 
     static void back(Canvas c, String label) {

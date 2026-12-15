@@ -1,5 +1,6 @@
 package com.elongatedorange.ophone.core.apps;
 
+import com.elongatedorange.ophone.core.apps.contacts.SecurityCodeScreen;
 import com.elongatedorange.ophone.core.input.KeyCapture;
 import com.elongatedorange.ophone.core.input.PhoneKey;
 import com.elongatedorange.ophone.core.online.Contacts;
@@ -40,7 +41,7 @@ public final class ContactsApp implements App {
     static final int NAME_MAX = 16;
     static final int REASON_MAX = 500;
 
-    enum Screen { LIST, ADD, DETAIL, REPORT }
+    enum Screen { LIST, ADD, DETAIL, REPORT, SECURITY }
 
     private static final float PAD = 16;
     private static final float TITLE_Y = 54, TITLE_SIZE = 30;
@@ -58,7 +59,7 @@ public final class ContactsApp implements App {
     private static final float CONTROL_X = 32, CONTROL_W = Theme.SCREEN_W - 2 * CONTROL_X, CONTROL_H = 50;
     private static final float CALL_GAP = 12;
     private static final float FIELD_Y = 180, FIELD_H = 48, SEND_Y = 244, RESULT_Y = 318;
-    private static final float DETAIL_Y = 200, DETAIL_STEP = 66, DETAIL_LINE_Y = DETAIL_Y + 5 * DETAIL_STEP + 8;
+    private static final float DETAIL_Y = 200, DETAIL_STEP = 66, DETAIL_LINE_Y = DETAIL_Y + 6 * DETAIL_STEP + 8;
     private static final int SEPARATOR = 0xFF2C2C2E;
 
     private final Consumer<UUID> openThread;
@@ -81,7 +82,8 @@ public final class ContactsApp implements App {
     private boolean blockArmed;
     private boolean blockedHere;
     private UUID requestBlockArmed;
-    private final Action message, callAction, videoAction, remove, block, report;
+    private final Action message, callAction, videoAction, remove, block, report, security;
+    private final SecurityCodeScreen securityScreen = new SecurityCodeScreen();
 
     private final TextField reportField = new TextField("Reason", REASON_MAX);
     private final Action sendReport;
@@ -120,13 +122,19 @@ public final class ContactsApp implements App {
                 this::tapBlock), DETAIL_Y + 3 * DETAIL_STEP);
         report = place(new Action(() -> "Report", Theme.SURFACE, Theme.DANGER, this::connected,
                 () -> show(Screen.REPORT)), DETAIL_Y + 4 * DETAIL_STEP);
+        security = place(new Action(() -> SecurityCodeScreen.TITLE, Theme.SURFACE, Theme.TEXT, () -> true,
+                () -> {
+                    securityScreen.open(person);
+                    online().keys().codeOpened(person);
+                    show(Screen.SECURITY);
+                }), DETAIL_Y + 5 * DETAIL_STEP);
         sendReport = place(new Action(() -> "Send report", Theme.ACCENT, Theme.TEXT, this::connected,
                 this::sendReport), SEND_Y);
     }
 
     @Override
     public int screenDepth() {
-        return screen == Screen.LIST ? 0 : screen == Screen.REPORT ? 2 : 1;
+        return screen == Screen.LIST ? 0 : screen == Screen.REPORT || screen == Screen.SECURITY ? 2 : 1;
     }
 
     @Override public String id() { return ID; }
@@ -159,6 +167,10 @@ public final class ContactsApp implements App {
     }
 
     Screen screen() { return screen; }
+
+    Widget securityButton() { return security; }
+
+    Widget verifiedToggle() { return securityScreen.toggle(); }
 
     Widget row(String key) {
         for (Row r : rows) {
@@ -218,7 +230,8 @@ public final class ContactsApp implements App {
         if (next != Screen.ADD) addField.clear();
         if (next == Screen.ADD && screen != Screen.ADD) contacts().resetLastRequest();
         if (next != Screen.REPORT) reportField.clear();
-        boolean openingDetail = next == Screen.DETAIL && screen != Screen.DETAIL && screen != Screen.REPORT;
+        boolean openingDetail = next == Screen.DETAIL && screen != Screen.DETAIL && screen != Screen.REPORT
+                && screen != Screen.SECURITY;
         if (next == Screen.REPORT || next == Screen.LIST || next == Screen.ADD || openingDetail) {
             online().messenger().resetLastReport();
         }
@@ -234,7 +247,9 @@ public final class ContactsApp implements App {
         }
         Contacts c = contacts();
         if (!List.of(c.incoming(), c.friends(), c.outgoing()).equals(shown)) rebuildRows();
-        if (screen == Screen.DETAIL || screen == Screen.REPORT) followPerson(c.friends());
+        if (screen == Screen.DETAIL || screen == Screen.REPORT || screen == Screen.SECURITY) {
+            followPerson(c.friends());
+        }
     }
 
     private void followPerson(List<S2C.Contact> friends) {
@@ -245,7 +260,7 @@ public final class ContactsApp implements App {
                 return;
             }
         }
-        if (screen == Screen.DETAIL) show(Screen.LIST);
+        if (screen == Screen.DETAIL || screen == Screen.SECURITY) show(Screen.LIST);
     }
 
     private Availability availability(UUID who) {
@@ -421,6 +436,10 @@ public final class ContactsApp implements App {
             case ADD -> drawAdd(c);
             case DETAIL -> drawDetail(c);
             case REPORT -> drawReport(c);
+            case SECURITY -> {
+                drawBack(c);
+                securityScreen.draw(c, online().keys(), person, personName);
+            }
         }
     }
 
@@ -460,6 +479,7 @@ public final class ContactsApp implements App {
             videoAction.draw(c);
             remove.draw(c);
             block.draw(c);
+            security.draw(c);
         }
         report.draw(c);
         String line = reportLine(online().messenger().lastReport());
@@ -503,8 +523,9 @@ public final class ContactsApp implements App {
             case ADD -> addField.onTap(x, y) || sendRequest.onTap(x, y);
             case DETAIL -> message.onTap(x, y) || report.onTap(x, y)
                     || (!blockedHere && (callAction.onTap(x, y) || videoAction.onTap(x, y) || remove.onTap(x, y)
-                            || block.onTap(x, y)));
+                            || block.onTap(x, y) || security.onTap(x, y)));
             case REPORT -> reportField.onTap(x, y) || sendReport.onTap(x, y);
+            case SECURITY -> securityScreen.onTap(x, y);
             case LIST -> false;
         };
     }
@@ -562,7 +583,7 @@ public final class ContactsApp implements App {
     }
 
     private void goBack() {
-        show(screen == Screen.REPORT ? Screen.DETAIL : Screen.LIST);
+        show(screen == Screen.REPORT || screen == Screen.SECURITY ? Screen.DETAIL : Screen.LIST);
     }
 
     private static void place(TextField f, float y, float h) {

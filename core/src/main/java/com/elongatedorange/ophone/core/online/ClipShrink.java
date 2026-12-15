@@ -59,12 +59,17 @@ public final class ClipShrink {
     }
 
     public static Optional<byte[]> poster(byte[] video) {
+        return poster(video, ClipFile.MAX_FRAMES, Long.MAX_VALUE);
+    }
+
+    public static Optional<byte[]> poster(byte[] video, int maxFrames, long maxMillis) {
         Path temp = null;
         try {
             temp = Files.createTempFile("ophone-video", ClipFile.EXTENSION);
             Files.write(temp, video);
             try (ClipFile.Reader reader = ClipFile.Reader.open(temp)) {
-                if (reader.frames() == 0) {
+                if (reader.frames() == 0 || reader.frames() > maxFrames
+                        || (long) reader.frames() * reader.microsPerFrame() / 1000 > maxMillis) {
                     return Optional.empty();
                 }
                 for (int i = 1; i < reader.frames(); i++) {

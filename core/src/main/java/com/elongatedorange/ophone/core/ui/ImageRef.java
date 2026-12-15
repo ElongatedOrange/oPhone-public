@@ -15,6 +15,16 @@ public sealed interface ImageRef {
 
     record CallVideo(UUID peer) implements ImageRef {}
 
+    record OgThumb(String postId) implements ImageRef {}
+
+    record OgPhoto(String postId) implements ImageRef {}
+
+    record OgReel(String postId, int frame) implements ImageRef {}
+
+    record FilteredPhoto(String id, PixelFilter filter) implements ImageRef {}
+
+    record FilteredClip(String id, int frame, PixelFilter filter) implements ImageRef {}
+
     record SurfaceMap(int blocksAcross) implements ImageRef {
         public SurfaceMap {
             blocksAcross = blocksAcross == 128 ? 128 : 64;

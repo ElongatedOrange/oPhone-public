@@ -5,24 +5,23 @@ import com.elongatedorange.ophone.core.data.PhotoIndex;
 import com.elongatedorange.ophone.core.online.ChatMessage.Status;
 import com.elongatedorange.ophone.core.os.Notification;
 import com.elongatedorange.ophone.core.os.NotificationCenter;
+import com.elongatedorange.ophone.core.secure.BlobSeal;
 import com.elongatedorange.ophone.core.ui.ImageSize;
 import com.elongatedorange.ophone.protocol.C2S;
 import com.elongatedorange.ophone.protocol.Card;
 import com.elongatedorange.ophone.protocol.Cards;
 import com.elongatedorange.ophone.protocol.Limits;
+import com.elongatedorange.ophone.protocol.MessageHint;
 import com.elongatedorange.ophone.protocol.ProtocolException;
 import com.elongatedorange.ophone.protocol.S2C;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -34,21 +33,24 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 public final class Messenger {
-    static final int SEND_TIMEOUT_TICKS = 30 * OnlineClient.TICKS_PER_SECOND;
+    static final int SEND_TIMEOUT_TICKS = Outbox.SEND_TIMEOUT_TICKS;
     static final String APP_ID = "messages";
     static final String PHOTO_UNAVAILABLE = "Photo unavailable";
     static final String SAVE_FAILED = "Couldn't save messages. Check disk space.";
-    static final String SHARED_A_LOCATION = " shared a location";
+    static final String SHARED_A_LOCATION = " shared a location", SHARED_A_POST = " shared a post";
     static final String VIDEO = "Video", VIDEO_UNAVAILABLE = "Video unavailable";
     static final String VIDEO_NOT_SENT = "Couldn't send video", VIDEO_TOO_LONG = "Try a shorter one.";
     static final String UNKNOWN = "Unknown player";
+    static final String COULD_NOT_READ = "Could not read this message";
+    static final String COULD_NOT_READ_VIDEO = "Could not read this video";
+    static final String COULD_NOT_VERIFY = "Could not verify this message";
 
     public interface DuelSink {
         boolean receive(UUID from, long at, Card.Duel card);
     }
 
     interface PlaceSink {
-        void received(UUID from, long at, Card card);
+        void received(UUID from, long at, Card card, String sealId);
     }
 
     private final OnlineClient client;
@@ -61,12 +63,15 @@ public final class Messenger {
     private final NotificationCenter notifications;
     private final LongSupplier nowMillis;
     private final Online.Background background;
+    private final SecureKeys keys;
 
-    private final Map<String, InFlight> inFlight = new HashMap<>();
-    private final Map<String, UUID> late = new HashMap<>();
+    private final SealedMessages sealed;
+    private final Outbox outbox;
+    private final KeyNotices keyNotices;
+    private final WaitingMessages waiting = new WaitingMessages();
+    private boolean reopening;
     private final Set<String> preparing = new HashSet<>();
     private final Set<String> unsendable = new HashSet<>();
-    private long ticks;
     private UUID openThread;
     private boolean saveFailureShown;
     private int reportId;
@@ -75,38 +80,34 @@ public final class Messenger {
     private DuelSink duelSink;
     private PlaceSink placeSink;
 
-    private record InFlight(UUID peer, long deadline, Consumer<Boolean> accepted) {}
-
     private ClipIndex clips = ClipIndex.none();
-    private final ArrayDeque<Upload> uploads = new ArrayDeque<>();
     private final Map<String, Incoming> incoming = new HashMap<>();
-
-    private static final class Upload {
-        final UUID to;
-        final String id;
-        final byte[] bytes;
-        int next;
-
-        Upload(UUID to, String id, byte[] bytes) {
-            this.to = to;
-            this.id = id;
-            this.bytes = bytes;
-        }
-    }
+    private final Map<String, Long> writtenAt = new HashMap<>();
 
     private static final class Incoming {
         final S2C.Message message;
+        final String localId;
+        final byte[] key;
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         int next;
 
-        Incoming(S2C.Message message) {
+        Incoming(S2C.Message message, String localId, byte[] key) {
             this.message = message;
+            this.localId = localId;
+            this.key = key;
+        }
+
+        int most() {
+            return key == null ? Limits.VIDEO_MAX_BYTES : Limits.SEALED_VIDEO_MAX_BYTES;
         }
     }
 
+    private record Opened(byte[] video, byte[] poster) {}
+
     Messenger(OnlineClient client, Contacts contacts, Groups groups, Supplier<MessageStore> boundStore,
               Supplier<MessageStore> usableStore, Supplier<UUID> account, PhotoIndex photos,
-              NotificationCenter notifications, LongSupplier nowMillis, Online.Background background) {
+              NotificationCenter notifications, LongSupplier nowMillis, Online.Background background,
+              SecureKeys keys, SealedMessages sealed) {
         this.client = client;
         this.contacts = contacts;
         this.groups = groups;
@@ -117,6 +118,15 @@ public final class Messenger {
         this.notifications = notifications;
         this.nowMillis = nowMillis;
         this.background = background;
+        this.keys = keys;
+        this.sealed = sealed;
+        this.outbox = new Outbox(client, groups, keys, sealed, boundStore);
+        this.keyNotices = new KeyNotices(keys, contacts, groups, usableStore, nowMillis);
+        keys.onChange((who, change) -> keyNotices.write());
+    }
+
+    void bind(Path accountDir) {
+        waiting.bind(accountDir);
     }
 
     public void sendText(UUID to, String text) {
@@ -127,39 +137,37 @@ public final class Messenger {
         ChatMessage m = new ChatMessage(UUID.randomUUID().toString(), true, nowMillis.getAsLong(), text, null,
                 Status.SENDING);
         if (saved(s.add(to, m, null))) {
-            transmit(s, to, m.id(), text, null);
+            outbox.post(Outbox.Parcel.words(to, m.id(), text, null));
         }
     }
 
     public void sendCard(UUID to, Card card, Consumer<Boolean> accepted) {
-        if (!(card instanceof Card.Duel && trySendCard(to, card, accepted)) && accepted != null) {
+        boolean allowed = card instanceof Card.Duel || card instanceof Card.OgPost;
+        if (!(allowed && trySendCard(to, card, accepted)) && accepted != null) {
             accepted.accept(false);
         }
     }
 
     boolean trySendCard(UUID to, Card card, Consumer<Boolean> accepted) {
+        return postCard(to, card, accepted) != null;
+    }
+
+    String postCard(UUID to, Card card, Consumer<Boolean> accepted) {
         MessageStore s = usableStore.get();
         if (s == null || to == null || card == null || !contacts.isFriend(to)) {
-            return false;
+            return null;
         }
         String text = canonical(card);
         if (text == null) {
-            return false;
+            return null;
         }
         String id = UUID.randomUUID().toString();
         boolean kept = !(card instanceof Card.Duel);
         if (kept && !saved(s.add(to, ChatMessage.ofCard(id, true, nowMillis.getAsLong(), Status.SENDING, text),
                 null))) {
-            return false;
+            return null;
         }
-        if (!client.send(new C2S.Send(to, id, null, null, text))) {
-            if (kept) {
-                s.setStatus(to, id, Status.FAILED, null);
-            }
-            return false;
-        }
-        inFlight.put(id, new InFlight(to, ticks + SEND_TIMEOUT_TICKS, accepted));
-        return true;
+        return outbox.post(Outbox.Parcel.card(to, id, text, accepted, kept)) ? id : null;
     }
 
     public void setDuelSink(DuelSink sink) {
@@ -188,7 +196,7 @@ public final class Messenger {
             }
             if (saved(s.add(to, new ChatMessage(id, true, at, "", null, Status.SENDING, photoId, false),
                     jpeg.get()))) {
-                transmit(s, to, id, null, jpeg.get());
+                outbox.post(Outbox.Parcel.words(to, id, null, jpeg.get()));
             }
         });
     }
@@ -217,40 +225,13 @@ public final class Messenger {
             }
             ChatMessage m = new ChatMessage(id, true, at, "", null, Status.SENDING);
             if (saved(s.add(to, m, made.get().poster(), made.get().video()))) {
-                uploads.add(new Upload(to, id, made.get().video()));
+                outbox.post(Outbox.Parcel.video(to, id, made.get().video()));
             }
         });
     }
 
-    private void pump() {
-        Upload up = uploads.peekFirst();
-        if (up == null) {
-            return;
-        }
-        int total = (up.bytes.length + Limits.BLOB_CHUNK_BYTES - 1) / Limits.BLOB_CHUNK_BYTES;
-        boolean sent;
-        if (up.next < total) {
-            int from = up.next * Limits.BLOB_CHUNK_BYTES;
-            int to = Math.min(up.bytes.length, from + Limits.BLOB_CHUNK_BYTES);
-            sent = client.send(new C2S.BlobPart(up.id, up.next, total,
-                    Base64.getEncoder().encodeToString(Arrays.copyOfRange(up.bytes, from, to))));
-            up.next++;
-            if (sent) {
-                return;
-            }
-        } else {
-            late.remove(up.id);
-            sent = client.send(new C2S.Send(up.to, up.id, null, null, null, groups.isGroup(up.to) ? up.to : null,
-                    up.id));
-            if (sent) {
-                inFlight.put(up.id, new InFlight(up.to, ticks + SEND_TIMEOUT_TICKS, null));
-            }
-        }
-        uploads.pollFirst();
-        MessageStore s = boundStore.get();
-        if (!sent && s != null) {
-            s.setStatus(up.to, up.id, Status.FAILED, null);
-        }
+    public List<UUID> withoutEncryption(UUID thread) {
+        return thread == null ? List.of() : sealed.withoutEncryption(thread);
     }
 
     public void retry(UUID to, String id) {
@@ -274,8 +255,7 @@ public final class Messenger {
                 unsendable.add(id);
                 return;
             }
-            s.setStatus(to, id, Status.SENDING, null);
-            uploads.add(new Upload(to, id, video));
+            resend(s, Outbox.Parcel.video(to, id, video));
             return;
         }
         if (m.photoId() == null) {
@@ -283,8 +263,7 @@ public final class Messenger {
                 unsendable.add(id);
                 return;
             }
-            s.setStatus(to, id, Status.SENDING, null);
-            transmit(s, to, id, m.text(), null);
+            resend(s, Outbox.Parcel.words(to, id, m.text(), null));
             return;
         }
         UUID startedFor = account.get();
@@ -303,9 +282,14 @@ public final class Messenger {
             if (still == null || still.status() != Status.FAILED) {
                 return;
             }
-            now.setStatus(to, id, Status.SENDING, null);
-            transmit(now, to, id, still.text().isEmpty() ? null : still.text(), jpeg.get());
+            resend(now, Outbox.Parcel.words(to, id, still.text().isEmpty() ? null : still.text(), jpeg.get()));
         });
+    }
+
+    private void resend(MessageStore s, Outbox.Parcel parcel) {
+        s.annotate(parcel.to(), parcel.id(), null);
+        s.setStatus(parcel.to(), parcel.id(), Status.SENDING, null);
+        outbox.post(parcel);
     }
 
     public void report(UUID about, String reason) {
@@ -318,7 +302,7 @@ public final class Messenger {
         if (r.length() > Limits.REPORT_REASON_MAX) {
             r = r.substring(0, Limits.REPORT_REASON_MAX);
         }
-        List<ChatMessage> thread = s.thread(about).stream().filter(m -> m.card() == null).toList();
+        List<ChatMessage> thread = s.thread(about).stream().filter(m -> m.card() == null && !m.system()).toList();
         List<C2S.ReportedMessage> attached = new ArrayList<>();
         for (ChatMessage m : thread.subList(Math.max(0, thread.size() - Limits.REPORT_MAX_MESSAGES), thread.size())) {
             boolean hadPhoto = m.photoFile() != null || m.photoId() != null || m.photoRejected();
@@ -352,22 +336,57 @@ public final class Messenger {
     }
 
     void tick() {
-        ticks++;
-        pump();
-        MessageStore s = boundStore.get();
-        List<InFlight> timedOut = new ArrayList<>();
-        for (Iterator<Map.Entry<String, InFlight>> it = inFlight.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<String, InFlight> e = it.next();
-            if (ticks >= e.getValue().deadline()) {
-                it.remove();
-                late.put(e.getKey(), e.getValue().peer());
-                if (s != null) {
-                    s.setStatus(e.getValue().peer(), e.getKey(), Status.FAILED, null);
+        sealed.acknowledgeMembers(usableStore.get());
+        keyNotices.write();
+        openWaiting();
+        outbox.tick();
+    }
+
+    private void openWaiting() {
+        MessageStore s = waiting.senders().isEmpty() ? null : usableStore.get();
+        if (s == null) {
+            return;
+        }
+        for (UUID from : waiting.senders()) {
+            if (keys.held(from)) {
+                continue;
+            }
+            for (S2C.Message message : waiting.take(from)) {
+                s.remove(threadOf(message), WaitingMessages.LINE_ID + message.serverMsgId());
+                reopening = true;
+                try {
+                    receive(message);
+                } finally {
+                    reopening = false;
                 }
-                timedOut.add(e.getValue());
             }
         }
-        timedOut.forEach(f -> tell(f, false));
+    }
+
+    private void ack(String serverMsgId) {
+        if (!reopening) {
+            client.send(new C2S.Ack(serverMsgId));
+        }
+    }
+
+    private void keepWaiting(MessageStore s, S2C.Message msg) {
+        String id = msg.serverMsgId();
+        boolean kept = msg.video() == null && (waiting.has(id) || waiting.keep(msg));
+        String name = msg.group() != null ? groups.memberName(msg.group(), msg.from()).orElse(UNKNOWN)
+                : contacts.nameOf(msg.from()).orElse(UNKNOWN);
+        String line = WaitingMessages.line(name);
+        ChatMessage m = ChatMessage.system(WaitingMessages.LINE_ID + id, Math.min(msg.at(), nowMillis.getAsLong()),
+                line).from(msg.group() != null ? msg.from().toString() : null);
+        MessageStore.Appended result = s.add(threadOf(msg), m, null);
+        if (!saved(result)) {
+            return;
+        }
+        if (result == MessageStore.Appended.SAVED) {
+            announce(msg, line);
+        }
+        if (kept) {
+            ack(id);
+        }
     }
 
     void connectionChanged(OnlineStatus status) {
@@ -383,6 +402,7 @@ public final class Messenger {
     void reset() {
         failAllInFlight();
         incoming.clear();
+        writtenAt.clear();
         preparing.clear();
         unsendable.clear();
         openThread = null;
@@ -391,9 +411,10 @@ public final class Messenger {
 
     void handle(S2C m) {
         switch (m) {
-            case S2C.Sent sent -> confirm(sent.clientMsgId(), Status.SENT,
-                    sent.serverMsgId() == null || sent.serverMsgId().isBlank() ? null : sent.serverMsgId());
-            case S2C.SendFailed f -> confirm(f.clientMsgId(), Status.FAILED, null);
+            case S2C.Sent sent -> outbox.sent(sent);
+            case S2C.SendFailed f -> outbox.refused(f);
+            case S2C.Keys told -> outbox.release();
+            case S2C.Groups told -> sealed.acknowledgeMembers(usableStore.get());
             case S2C.Message msg -> receive(msg);
             case S2C.BlobPart part -> part(part);
             case S2C.Ok ok when reportOutcome == Contacts.RequestOutcome.PENDING && ok.re() == reportId -> {
@@ -405,24 +426,6 @@ public final class Messenger {
                 reportId = 0;
             }
             default -> { }
-        }
-    }
-
-    private void confirm(String clientMsgId, Status status, String serverMsgId) {
-        InFlight f = inFlight.remove(clientMsgId);
-        UUID peer = f != null ? f.peer() : late.remove(clientMsgId);
-        MessageStore s = boundStore.get();
-        if (peer != null && s != null) {
-            s.setStatus(peer, clientMsgId, status, serverMsgId);
-        }
-        if (f != null) {
-            tell(f, status == Status.SENT);
-        }
-    }
-
-    private static void tell(InFlight f, boolean accepted) {
-        if (f.accepted() != null) {
-            f.accepted().accept(accepted);
         }
     }
 
@@ -443,8 +446,15 @@ public final class Messenger {
         }
     }
 
-    private void receiveCard(MessageStore s, S2C.Message msg, Card card) {
-        String id = msg.serverMsgId();
+    private void finish(S2C.Message msg) {
+        Long written = writtenAt.remove(msg.serverMsgId());
+        if (written != null) {
+            sealed.taken(msg.from(), msg.sealId(), written);
+        }
+        ack(msg.serverMsgId());
+    }
+
+    private void receiveCard(MessageStore s, S2C.Message msg, String localId, Card card) {
         if (card instanceof Card.Duel duel) {
             boolean done = true;
             if (duelSink != null) {
@@ -455,31 +465,32 @@ public final class Messenger {
                 }
             }
             if (done) {
-                client.send(new C2S.Ack(id));
+                finish(msg);
             }
             return;
         }
         String text = canonical(card);
         if (text == null || !MessageStore.storableCard(text)) {
-            client.send(new C2S.Ack(id));
+            finish(msg);
             return;
         }
-        MessageStore.Appended result = s.add(msg.from(), ChatMessage.ofCard(id, false, msg.at(), Status.RECEIVED,
-                text), null);
+        MessageStore.Appended result = s.add(msg.from(), ChatMessage.ofCard(localId, false, msg.at(),
+                Status.RECEIVED, text).withPlain(msg.sealed() == null), null);
         if (!saved(result)) {
             return;
         }
         if (result == MessageStore.Appended.SAVED) {
             if (!msg.from().equals(openThread)) {
                 String name = contacts.nameOf(msg.from()).orElse("Unknown player");
-                notifications.post(new Notification(APP_ID, name, name + SHARED_A_LOCATION, msg.at(),
+                String what = card instanceof Card.OgPost ? SHARED_A_POST : SHARED_A_LOCATION;
+                notifications.post(new Notification(APP_ID, name, name + what, msg.at(),
                         Notification.thread(msg.from())));
             }
-            if (placeSink != null) {
-                placeSink.received(msg.from(), msg.at(), card);
+            if (placeSink != null && !(card instanceof Card.OgPost)) {
+                placeSink.received(msg.from(), msg.at(), card, msg.sealId());
             }
         }
-        client.send(new C2S.Ack(id));
+        finish(msg);
     }
 
     private void receive(S2C.Message msg) {
@@ -487,32 +498,70 @@ public final class Messenger {
         boolean grouped = msg.group() != null;
         boolean known = grouped ? groups.has(msg.group(), msg.from()) : contacts.isFriend(msg.from());
         if (id == null || id.isBlank() || !known) {
-            client.send(new C2S.Ack(id));
+            ack(id);
             return;
         }
         MessageStore s = usableStore.get();
         if (s == null) {
             return;
         }
-        if (msg.card() != null) {
-            Card card = grouped ? null : decodeCard(msg.card());
+        if (msg.sealed() != null) {
+            if (keys.held(msg.from())) {
+                keepWaiting(s, msg);
+                return;
+            }
+            s.remove(threadOf(msg), WaitingMessages.LINE_ID + id);
+            SealedEnvelope opened = sealed.open(msg).orElse(null);
+            boolean clip = msg.video() != null;
+            if (opened == null || (opened.videoKey() != null) != clip) {
+                unreadable(s, msg, clip || msg.hint() == MessageHint.VIDEO ? COULD_NOT_READ_VIDEO : COULD_NOT_READ);
+                return;
+            }
+            SealedSeen.Verdict before = sealed.seenBefore(msg.from(), msg.sealId(), opened.at());
+            if (before == SealedSeen.Verdict.REPEATED) {
+                ack(id);
+                return;
+            }
+            if (before == SealedSeen.Verdict.REFUSED) {
+                unreadable(s, msg, COULD_NOT_READ);
+                return;
+            }
+            writtenAt.put(id, opened.at());
+            msg = new S2C.Message(id, msg.from(), Math.min(opened.at(), nowMillis.getAsLong()), null, null, null,
+                    msg.group(), msg.video(), msg.sealed(), msg.hint(), msg.liveMinutes(), msg.key(), msg.sealId());
+            String card = opened.card() == null ? null : SealedMessages.withoutClaims(opened.card());
+            deliver(s, msg, msg.sealId(), opened.text(), opened.photo(), opened.photo() != null, card,
+                    opened.videoKey());
+            return;
+        }
+        if (sealed.mustBeSealed(msg.from())) {
+            unreadable(s, msg, COULD_NOT_VERIFY);
+            return;
+        }
+        deliver(s, msg, id, msg.text(), decodePhoto(msg.photoBase64()), msg.photoBase64() != null, msg.card(), null);
+    }
+
+    private void deliver(MessageStore s, S2C.Message msg, String localId, String words, byte[] photo,
+                         boolean photoGiven, String cardText, byte[] videoKey) {
+        boolean grouped = msg.group() != null;
+        if (cardText != null) {
+            Card card = grouped ? null : decodeCard(cardText);
             if (card == null) {
-                client.send(new C2S.Ack(id));
+                finish(msg);
             } else {
-                receiveCard(s, msg, card);
+                receiveCard(s, msg, localId, card);
             }
             return;
         }
         if (msg.video() != null) {
-            incoming.put(msg.video(), new Incoming(msg));
+            incoming.put(msg.video(), new Incoming(msg, localId, videoKey));
             return;
         }
-        byte[] photo = decodePhoto(msg.photoBase64());
-        boolean rejected = msg.photoBase64() != null
+        boolean rejected = photoGiven
                 && (photo == null || !MessageStore.isJpeg(photo) || !ImageSize.acceptableReceivedPhoto(photo));
-        String text = msg.text() == null ? "" : msg.text();
-        ChatMessage m = new ChatMessage(id, false, msg.at(), text, null, Status.RECEIVED, null, rejected)
-                .from(grouped ? msg.from().toString() : null);
+        String text = words == null ? "" : words;
+        ChatMessage m = new ChatMessage(localId, false, msg.at(), text, null, Status.RECEIVED, null, rejected)
+                .from(grouped ? msg.from().toString() : null).withPlain(msg.sealed() == null);
         MessageStore.Appended result = s.add(threadOf(msg), m, rejected ? null : photo);
         if (!saved(result)) {
             return;
@@ -520,7 +569,20 @@ public final class Messenger {
         if (result == MessageStore.Appended.SAVED) {
             announce(msg, !text.isEmpty() ? text : rejected ? PHOTO_UNAVAILABLE : photo != null ? "Photo" : "");
         }
-        client.send(new C2S.Ack(id));
+        finish(msg);
+    }
+
+    private void unreadable(MessageStore s, S2C.Message msg, String line) {
+        ChatMessage m = ChatMessage.system(msg.serverMsgId(), msg.at(), line)
+                .from(msg.group() != null ? msg.from().toString() : null);
+        MessageStore.Appended result = s.add(threadOf(msg), m, null);
+        if (!saved(result)) {
+            return;
+        }
+        if (result == MessageStore.Appended.SAVED) {
+            announce(msg, line);
+        }
+        finish(msg);
     }
 
     private static UUID threadOf(S2C.Message msg) {
@@ -550,10 +612,10 @@ public final class Messenger {
         }
         byte[] chunk = decodePhoto(p.chunk());
         if (p.index() != in.next || chunk == null || chunk.length == 0
-                || in.bytes.size() + chunk.length > Limits.VIDEO_MAX_BYTES) {
+                || in.bytes.size() + chunk.length > in.most()) {
             incoming.remove(p.blobId());
-            if (chunk == null || in.bytes.size() + (chunk == null ? 0 : chunk.length) > Limits.VIDEO_MAX_BYTES) {
-                client.send(new C2S.Ack(in.message.serverMsgId()));
+            if (chunk == null || in.bytes.size() + (chunk == null ? 0 : chunk.length) > in.most()) {
+                finish(in.message);
             }
             return;
         }
@@ -563,26 +625,34 @@ public final class Messenger {
             return;
         }
         incoming.remove(p.blobId());
-        byte[] video = in.bytes.toByteArray();
+        byte[] raw = in.bytes.toByteArray();
         UUID startedFor = account.get();
-        background.run(() -> ClipShrink.poster(video).orElse(null), poster -> {
+        background.run(() -> {
+            byte[] plain = in.key == null ? raw : BlobSeal.open(in.key, raw).orElse(null);
+            return plain == null ? null : new Opened(plain, ClipShrink.poster(plain).orElse(null));
+        }, opened -> {
             MessageStore s = usableStore.get();
             if (s == null || !Objects.equals(startedFor, account.get())) {
                 return;
             }
             S2C.Message msg = in.message;
-            boolean ok = MessageStore.isClip(video) && poster.isPresent();
-            String text = msg.text() == null ? "" : msg.text();
-            ChatMessage m = new ChatMessage(msg.serverMsgId(), false, msg.at(), text, null, Status.RECEIVED, null, !ok)
-                    .from(msg.group() != null ? msg.from().toString() : null);
-            MessageStore.Appended result = s.add(threadOf(msg), m, ok ? poster.get() : null, ok ? video : null);
+            byte[] video = opened.map(Opened::video).orElse(null);
+            byte[] poster = opened.map(Opened::poster).orElse(null);
+            boolean ok = video != null && MessageStore.isClip(video) && poster != null;
+            if (!ok && in.key != null) {
+                unreadable(s, msg, COULD_NOT_READ_VIDEO);
+                return;
+            }
+            ChatMessage m = new ChatMessage(in.localId, false, msg.at(), "", null, Status.RECEIVED, null, !ok)
+                    .from(msg.group() != null ? msg.from().toString() : null).withPlain(in.key == null);
+            MessageStore.Appended result = s.add(threadOf(msg), m, ok ? poster : null, ok ? video : null);
             if (!saved(result)) {
                 return;
             }
             if (result == MessageStore.Appended.SAVED) {
-                announce(msg, !text.isEmpty() ? text : ok ? VIDEO : VIDEO_UNAVAILABLE);
+                announce(msg, ok ? VIDEO : VIDEO_UNAVAILABLE);
             }
-            client.send(new C2S.Ack(msg.serverMsgId()));
+            finish(msg);
         });
     }
 
@@ -616,27 +686,8 @@ public final class Messenger {
         }
     }
 
-    private void transmit(MessageStore s, UUID to, String id, String text, byte[] photo) {
-        String b64 = photo == null ? null : Base64.getEncoder().encodeToString(photo);
-        late.remove(id);
-        if (client.send(new C2S.Send(to, id, text, b64, null, groups.isGroup(to) ? to : null, null))) {
-            inFlight.put(id, new InFlight(to, ticks + SEND_TIMEOUT_TICKS, null));
-        } else {
-            s.setStatus(to, id, Status.FAILED, null);
-        }
-    }
-
     private void failAllInFlight() {
-        MessageStore s = boundStore.get();
-        if (s != null) {
-            inFlight.forEach((id, f) -> s.setStatus(f.peer(), id, Status.FAILED, null));
-            uploads.forEach(up -> s.setStatus(up.to, up.id, Status.FAILED, null));
-        }
-        uploads.clear();
+        outbox.failAll();
         incoming.clear();
-        List<InFlight> failed = new ArrayList<>(inFlight.values());
-        inFlight.clear();
-        late.clear();
-        failed.forEach(f -> tell(f, false));
     }
 }

@@ -115,6 +115,23 @@ class PhoneOSTest {
         assertEquals(c.skin, seen[0]);
     }
 
+    @Test void theHomeBadgeIsTheLargerOfAnAppsOwnCountAndItsNotifications() {
+        unlock();
+        b.badge = 4;
+        ctx.notifications().post(new Notification("b", "B", "one", 1L));
+        ctx.notifications().post(new Notification("a", "A", "one", 1L));
+        RecordingCanvas c = new RecordingCanvas();
+        os.draw(c, 0f);
+        assertTrue(drewText(c, "4"), c.calls().toString());
+        assertTrue(drewText(c, "1"), c.calls().toString());
+        b.badge = 0;
+        ctx.notifications().post(new Notification("b", "B", "two", 2L));
+        c = new RecordingCanvas();
+        os.draw(c, 0f);
+        assertTrue(drewText(c, "2"), c.calls().toString());
+        assertFalse(drewText(c, "4"), c.calls().toString());
+    }
+
     @Test void eachAppIsDrawnExactlyOnceWithDockedAppsLeftOutOfTheGrid() {
         PhoneOS phone = fiveAppsWithThreeDocked();
         RecordingCanvas c = new RecordingCanvas();

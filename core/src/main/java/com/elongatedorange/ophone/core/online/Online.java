@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -48,8 +49,12 @@ public final class Online {
     private final Messenger messenger;
     private final Calls calls;
     private final Boards boards;
+    private final Og og;
+    private final Supplier<Settings> settings;
     private final Locations locations;
     private final Duels duels;
+    private final SecureKeys keys;
+    private final SealedMessages sealed;
 
     private String username;
     private UUID account;
@@ -58,6 +63,8 @@ public final class Online {
     private int deleteRequestId;
     private Consumer<Boolean> deleteDone;
     private boolean deleteConnectionLost;
+    private OgMedia ogMedia;
+    private boolean consentSeen;
 
     public Online(OnlineClient client, Supplier<OnlineGate> gate, Path accountsRoot, PhotoIndex photos,
                   NotificationCenter notifications, Consumer<UnaryOperator<Settings>> updateSettings,
@@ -68,13 +75,18 @@ public final class Online {
         this.gate = gate;
         this.accountsRoot = accountsRoot;
         this.updateSettings = updateSettings;
+        this.settings = settings;
         this.contacts = new Contacts(client, this::allowed);
         this.boards = new Boards(client, this::allowed, scores, playerName, nowMillis);
+        this.og = new Og(client, this::allowed, nowMillis);
         this.groups = new Groups(client, this::allowed);
+        SecureRandom random = new SecureRandom();
+        this.keys = new SecureKeys(client, notifications, nowMillis, random);
+        this.sealed = new SealedMessages(keys, contacts, groups, random, nowMillis);
         this.messenger = new Messenger(client, contacts, groups, () -> store, this::usableStore, () -> account, photos,
-                notifications, nowMillis, background);
+                notifications, nowMillis, background, keys, sealed);
         this.locations = new Locations(client, contacts, messenger, position, notifications, nowMillis,
-                this::allowed, this::usableStore);
+                this::allowed, this::usableStore, keys, sealed);
         messenger.setPlaceSink(locations::cardReceived);
         contacts.onCut(locations::cut);
         this.duels = new Duels(messenger::sendCard, contacts::isFriend, contacts::nameOf, notifications, nowMillis,
@@ -82,7 +94,8 @@ public final class Online {
         messenger.setDuelSink(duels);
         client.onStatus(this::statusChanged);
         client.onMessage(this::received);
-        this.calls = new Calls(client, contacts, engine, notifications, settings, nowMillis, this::usableLog);
+        this.calls = new Calls(client, contacts, engine, notifications, settings, nowMillis, this::usableLog,
+                new CallProofs(keys));
         username = client.username();
         bind(accountNamed(username));
     }
@@ -111,6 +124,14 @@ public final class Online {
         return messenger;
     }
 
+    public SecureKeys keys() {
+        return keys;
+    }
+
+    SealedMessages sealed() {
+        return sealed;
+    }
+
     public Groups groups() {
         return groups;
     }
@@ -125,6 +146,18 @@ public final class Online {
 
     public Boards boards() {
         return boards;
+    }
+
+    public Og og() {
+        return og;
+    }
+
+    public void setOgMedia(OgMedia media) {
+        ogMedia = media;
+        og.cacheIn(media);
+        if (media != null) {
+            media.bind(account);
+        }
     }
 
     public Locations locations() {
@@ -174,6 +207,11 @@ public final class Online {
         if (deleteDone != null && deleteConnectionLost) {
             settleDelete(false);
         }
+        boolean consent = settings.get().onlineConsent();
+        if (consentSeen && !consent && ogMedia != null) {
+            ogMedia.wipe();
+        }
+        consentSeen = consent;
         client.tick();
         messenger.tick();
         locations.tick();
@@ -183,6 +221,7 @@ public final class Online {
         }
         calls.tick();
         boards.tick();
+        og.tick();
     }
 
     private boolean allowed() {
@@ -205,9 +244,17 @@ public final class Online {
         locations.reset();
         calls.reset();
         contacts.clear();
+        og.bind();
         groups.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()));
         boards.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()));
+        keys.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()), uuid);
+        sealed.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()));
+        messenger.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()));
+        locations.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()));
         account = uuid;
+        if (ogMedia != null) {
+            ogMedia.bind(uuid);
+        }
         store = uuid == null ? null : new MessageStore(accountsRoot.resolve(uuid.toString()));
         callLog = uuid == null ? null : new CallLog(accountsRoot.resolve(uuid.toString()));
         duels.bind(uuid == null ? null : accountsRoot.resolve(uuid.toString()));
@@ -283,9 +330,11 @@ public final class Online {
                 deleteConnectionLost = true;
             }
         }
+        keys.connectionChanged(s);
         messenger.connectionChanged(s);
         locations.connectionChanged(s);
         boards.connectionChanged(s);
+        og.connectionChanged(s);
     }
 
     private void received(S2C m) {
@@ -304,9 +353,11 @@ public final class Online {
             default -> {
                 contacts.handle(m);
                 groups.handle(m);
+                keys.handle(m);
                 messenger.handle(m);
                 locations.handle(m);
                 boards.handle(m);
+                og.handle(m);
                 if (m instanceof S2C.Contacts) {
                     duels.friendsChanged();
                 }
@@ -319,6 +370,9 @@ public final class Online {
         bind(null);
         if (gone != null) {
             MessageStore.deleteTree(accountsRoot.resolve(gone.toString()));
+            if (ogMedia != null) {
+                ogMedia.wipe(gone);
+            }
         }
         updateSettings.accept(s -> s.withOnlineConsent(false));
     }

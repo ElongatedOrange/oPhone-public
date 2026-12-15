@@ -148,7 +148,8 @@ class MessagesAppGroupsTest {
         crewExists();
         app.onOpen(ctx);
         assertTrue(texts().contains("Crew"));
-        assertTrue(texts().contains("4 members"));
+        assertTrue(texts().stream().anyMatch(line -> line.startsWith("This group has 4 members")),
+                texts().toString());
 
         h.receive(new S2C.Message("s1", EVE, 100L, "hello crew", null, null, CREW, null));
         assertTrue(texts().contains("Eve: hello crew"), texts().toString());

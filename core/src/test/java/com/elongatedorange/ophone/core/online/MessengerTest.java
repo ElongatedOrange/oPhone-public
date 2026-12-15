@@ -15,6 +15,8 @@ import com.elongatedorange.ophone.protocol.Cards;
 import com.elongatedorange.ophone.protocol.DuelKind;
 import com.elongatedorange.ophone.protocol.DuelOp;
 import com.elongatedorange.ophone.protocol.ErrorCode;
+import com.elongatedorange.ophone.protocol.OgKind;
+import com.elongatedorange.ophone.protocol.Limits;
 import com.elongatedorange.ophone.protocol.S2C;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -262,7 +264,8 @@ class MessengerTest {
     void incomingIsStoredAckedAndNotified() throws IOException {
         loginWithBob();
         h.receive(new S2C.Message("srv-1", BOB, 1234L, "hello", null, null));
-        assertEquals(List.of(new ChatMessage("srv-1", false, 1234L, "hello", null, Status.RECEIVED)), bobThread());
+        assertEquals(List.of(new ChatMessage("srv-1", false, 1234L, "hello", null, Status.RECEIVED).withPlain(true)),
+                bobThread());
         assertEquals(List.of(new C2S.Ack("srv-1")), h.sent(C2S.Ack.class));
         assertEquals(List.of(new Notification("messages", "Friend-0000", "hello", 1234L,
                 Notification.thread(BOB))), h.notifications.all());
@@ -470,7 +473,7 @@ class MessengerTest {
         loginWithBob();
         h.receive(new S2C.Message("srv-1", BOB, 1234L, null, null, Cards.encode(PLACE)));
         assertEquals(List.of(new ChatMessage("srv-1", false, 1234L, "", null, Status.RECEIVED, null, false,
-                Cards.encode(PLACE))), bobThread());
+                Cards.encode(PLACE)).withPlain(true)), bobThread());
         assertEquals(List.of(new C2S.Ack("srv-1")), h.sent(C2S.Ack.class));
         assertEquals(List.of(new Notification("messages", "Friend-0000", "Friend-0000 shared a location", 1234L,
                 Notification.thread(BOB))),
@@ -631,6 +634,41 @@ class MessengerTest {
         assertTrue(h.notifications.all().isEmpty());
         assertTrue(h.online.locations().incoming().isEmpty());
         assertEquals(8, h.sent(C2S.Ack.class).size(), "acknowledged, so they are not delivered again");
+    }
+
+    private static final Card.OgPost SHARED = new Card.OgPost("p1", EVE, "Eve", OgKind.REEL, "look at this");
+
+    @Test
+    void aPostCardIsSentKeptInTheThreadAndConfirmed() {
+        loginWithBob();
+        List<Boolean> accepted = new java.util.ArrayList<>();
+        messenger.sendCard(BOB, SHARED, accepted::add);
+        C2S.Send send = h.sent(C2S.Send.class).getLast();
+        assertEquals(Cards.encode(SHARED), send.card());
+        assertNull(send.text());
+        assertEquals(Cards.encode(SHARED), bobThread().getFirst().card());
+        assertEquals(Status.SENDING, bobThread().getFirst().status());
+        h.receive(new S2C.Sent(send.clientMsgId(), "srv-1", 5L));
+        assertEquals(List.of(true), accepted);
+        assertEquals(Status.SENT, bobThread().getFirst().status());
+
+        messenger.sendCard(EVE, SHARED, accepted::add);
+        assertEquals(List.of(true, false), accepted);
+        assertEquals(1, h.sent(C2S.Send.class).size());
+        messenger.sendCard(BOB, new Card.OgPost("p1", EVE, "Eve", OgKind.PHOTO,
+                "x".repeat(Limits.OG_CARD_CAPTION_MAX + 1)), accepted::add);
+        assertEquals(List.of(true, false, false), accepted);
+        assertEquals(1, bobThread().size());
+    }
+
+    @Test
+    void aReceivedPostCardIsStoredAndNotifiedAsASharedPost() {
+        loginWithBob();
+        h.receive(new S2C.Message("srv-1", BOB, 1234L, null, null, Cards.encode(SHARED)));
+        assertEquals(Cards.encode(SHARED), bobThread().getFirst().card());
+        assertEquals(List.of(new C2S.Ack("srv-1")), h.sent(C2S.Ack.class));
+        assertEquals(List.of(new Notification("messages", "Friend-0000", "Friend-0000 shared a post", 1234L,
+                Notification.thread(BOB))), h.notifications.all());
     }
 
     @Test

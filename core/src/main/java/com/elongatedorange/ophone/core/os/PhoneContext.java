@@ -8,9 +8,12 @@ import com.elongatedorange.ophone.core.data.Settings;
 import com.elongatedorange.ophone.core.maps.MapsStore;
 import com.elongatedorange.ophone.core.maps.WorldPos;
 import com.elongatedorange.ophone.core.music.MusicPlayer;
+import com.elongatedorange.ophone.core.online.OgMedia;
 import com.elongatedorange.ophone.core.online.Online;
 import com.elongatedorange.ophone.core.phone.CameraZoom;
 import com.elongatedorange.ophone.core.phone.FrameSink;
+import com.elongatedorange.ophone.core.phone.ReelPlayer;
+import com.elongatedorange.ophone.core.phone.VoiceSource;
 import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.core.update.Installable;
 import java.util.Optional;
@@ -66,6 +69,10 @@ public interface PhoneContext {
     default void stopFrames() {
     }
 
+    default VoiceSource voice() {
+        return VoiceSource.NONE;
+    }
+
     default long nanoTime() {
         return System.nanoTime();
     }
@@ -84,5 +91,13 @@ public interface PhoneContext {
 
     default Installable modUpdate() {
         return Installable.unsupported("");
+    }
+
+    default ReelPlayer reelPlayer() {
+        return ReelPlayer.NONE;
+    }
+
+    default Optional<OgMedia> ogMedia() {
+        return Optional.empty();
     }
 }

@@ -20,6 +20,12 @@ class CodecTest {
     private static final String ROOM = "0123456789abcdef".repeat(4);
     private static final S2C.Peer PEER = new S2C.Peer(U1, PhoneStateWire.FOCUSED, AppCategory.GAME, 5);
     private static final S2C.Contact CONTACT = new S2C.Contact(U2, "Alex", ContactState.FRIEND);
+    private static final S2C.OgPost OG_POST = new S2C.OgPost("post-1", U1, "Steve", OgKind.REEL, 5L, "a caption", "[]",
+            null, 0, 0, 100, 12_000, 9_000_000, 1, 2, true, false);
+    private static final S2C.OgComment OG_COMMENT = new S2C.OgComment("comment-1", "post-1", U2, "Alex", null, null,
+            null, 6L, "nice", 0, false);
+    private static final S2C.OgEvent OG_EVENT = new S2C.OgEvent(5L, OgEventKind.LIKE, U2, "Alex", "post-1", null,
+            null, 7L);
 
     private static final Map<Class<?>, Object> SAMPLES = Map.ofEntries(
             Map.entry(C2S.Hello.class, new C2S.Hello(4, "0.5.0", "Steve", "tok")),
@@ -94,7 +100,43 @@ class CodecTest {
             Map.entry(S2C.LiveEnded.class, new S2C.LiveEnded(U1, true)),
             Map.entry(S2C.Scores.class, new S2C.Scores(15, Game.OREMATCH, S2C.Board.GLOBAL,
                     List.of(new S2C.ScoreRow(1, U2, "Alex", 900), new S2C.ScoreRow(2, U1, "Steve", 850)), 2, 850,
-                    true)));
+                    true)),
+            Map.entry(C2S.OgConsent.class, new C2S.OgConsent(18)),
+            Map.entry(C2S.OgUploadStart.class, new C2S.OgUploadStart(19, OgKind.REEL, 9_000_000, 30_000)),
+            Map.entry(C2S.OgPublish.class,
+                    new C2S.OgPublish(20, "up-1", "a caption", "[]", "minecraft:music.game", 500, 80, 20, 12_000)),
+            Map.entry(C2S.OgDelete.class, new C2S.OgDelete(21, "post-1")),
+            Map.entry(C2S.OgFeed.class, new C2S.OgFeed(22, OgKind.PHOTO, OgScope.FOLLOWING, "5:post-1")),
+            Map.entry(C2S.OgProfileGet.class, new C2S.OgProfileGet(23, U1, null)),
+            Map.entry(C2S.OgPostGet.class, new C2S.OgPostGet(24, "post-1")),
+            Map.entry(C2S.OgLike.class, new C2S.OgLike(25, "post-1", true)),
+            Map.entry(C2S.OgCommentsGet.class, new C2S.OgCommentsGet(26, "post-1", "30")),
+            Map.entry(C2S.OgCommentAdd.class, new C2S.OgCommentAdd(27, "post-1", "comment-1", "nice")),
+            Map.entry(C2S.OgCommentDelete.class, new C2S.OgCommentDelete(28, "comment-1")),
+            Map.entry(C2S.OgCommentLike.class, new C2S.OgCommentLike(29, "comment-1", false)),
+            Map.entry(C2S.OgFollow.class, new C2S.OgFollow(30, U2, true)),
+            Map.entry(C2S.OgBio.class, new C2S.OgBio(31, "a bio")),
+            Map.entry(C2S.OgActivityGet.class, new C2S.OgActivityGet(32, null)),
+            Map.entry(C2S.OgActivitySeen.class, new C2S.OgActivitySeen(33)),
+            Map.entry(C2S.OgSeen.class, new C2S.OgSeen(34, List.of("post-1", "post-2"), List.of("post-1"))),
+            Map.entry(C2S.OgShared.class, new C2S.OgShared(35, "post-1")),
+            Map.entry(C2S.OgReport.class, new C2S.OgReport(36, "post-1", null, "spam")),
+            Map.entry(S2C.OgUpload.class, new S2C.OgUpload(19, "up-1")),
+            Map.entry(S2C.OgPublished.class, new S2C.OgPublished(20, "post-1")),
+            Map.entry(S2C.OgPosts.class, new S2C.OgPosts(22, List.of(OG_POST), "12")),
+            Map.entry(S2C.OgProfile.class, new S2C.OgProfile(23,
+                    new S2C.OgUser(U1, "Steve", "a bio", 1, 2, 3, false), List.of(OG_POST), null)),
+            Map.entry(S2C.OgCommentList.class, new S2C.OgCommentList(26, "post-1", List.of(OG_COMMENT), null)),
+            Map.entry(S2C.OgCommented.class, new S2C.OgCommented(27, OG_COMMENT)),
+            Map.entry(S2C.OgActivity.class, new S2C.OgActivity(32, List.of(OG_EVENT), "4", 1)),
+            Map.entry(S2C.OgNotice.class, new S2C.OgNotice(OG_EVENT, 2)),
+            Map.entry(S2C.OgState.class, new S2C.OgState(true, 2)),
+            Map.entry(C2S.KeyPublish.class, new C2S.KeyPublish("A".repeat(43) + "=", "B".repeat(43) + "=",
+                    "C".repeat(86) + "==")),
+            Map.entry(C2S.KeysGet.class, new C2S.KeysGet(List.of(U1, U2))),
+            Map.entry(S2C.Keys.class, new S2C.Keys(List.of(
+                    new S2C.AccountKey(U1, "A".repeat(43) + "=", "B".repeat(43) + "=", "C".repeat(86) + "=="),
+                    S2C.AccountKey.none(U2)))));
 
     @Test
     void aBansEndIsOptionalSoOlderAndNewerPeersUnderstandEachOther() throws Exception {

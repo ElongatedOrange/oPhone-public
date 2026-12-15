@@ -15,4 +15,7 @@ public interface FrameSink {
 
     default void mixSound(long atSample, short[] mono, float gain, float pitch) {
     }
+
+    default void addSound(long atSample, short[] mono, int count) {
+    }
 }

@@ -14,6 +14,7 @@ import com.elongatedorange.ophone.core.data.LoadOutcome;
 import com.elongatedorange.ophone.core.online.ChatMessage.Status;
 import com.elongatedorange.ophone.protocol.Card;
 import com.elongatedorange.ophone.protocol.Cards;
+import com.elongatedorange.ophone.protocol.OgKind;
 import com.elongatedorange.ophone.protocol.DuelKind;
 import com.elongatedorange.ophone.protocol.DuelOp;
 import java.io.IOException;
@@ -340,6 +341,21 @@ class MessageStoreTest {
     }
 
     @Test
+    void aSharedPostCardIsSavedAndLoadsAgain() throws IOException {
+        String shared = Cards.encode(new Card.OgPost("p1", B, "Bee", OgKind.REEL, "caption"));
+        assertTrue(MessageStore.storableCard(shared));
+        assertFalse(MessageStore.storableCard(Cards.encode(new Card.OgPost(" ", B, "Bee", OgKind.REEL, ""))));
+        MessageStore s = store();
+        assertTrue(s.append(A, new ChatMessage("m1", true, 10, "", null, Status.SENT, null, false, shared), null));
+        assertTrue(s.append(A, new ChatMessage("m2", false, 11, "", null, Status.RECEIVED, null, false, LOCATION),
+                null));
+        List<ChatMessage> loaded = store().thread(A);
+        assertEquals(List.of(shared, LOCATION), loaded.stream().map(ChatMessage::card).toList());
+        assertTrue(loaded.getFirst().mine());
+        assertEquals(0, store().skippedOnLoad(A));
+    }
+
+    @Test
     void aFileFromBeforeCardsLoadsWithNoCard() throws IOException {
         Path file = account().resolve("threads").resolve(A + ".json");
         Files.createDirectories(file.getParent());
@@ -405,5 +421,32 @@ class MessageStoreTest {
         s.setStatus(A, "c1", Status.SENT, "srv-1");
         assertEquals(LOCATION, store().thread(A).getFirst().card());
         assertEquals("srv-1", store().thread(A).getFirst().id());
+    }
+
+    @Test
+    void aSystemLineIsKeptAsAReceivedLineOlderVersionsCanStillRead() throws IOException {
+        MessageStore store = store();
+        assertTrue(store.append(A, ChatMessage.system("n1", 5L, "Something happened"), null));
+        assertTrue(store.append(A, new ChatMessage("m1", false, 6L, "hi", null, ChatMessage.Status.RECEIVED),
+                null));
+
+        List<ChatMessage> loaded = store().thread(A);
+        assertEquals(2, loaded.size());
+        assertTrue(loaded.get(0).system());
+        assertEquals("Something happened", loaded.get(0).text());
+        assertFalse(loaded.get(0).mine());
+        assertEquals(ChatMessage.Status.RECEIVED, loaded.get(0).status());
+        assertFalse(loaded.get(1).system());
+
+        String json = Files.readString(account().resolve("threads").resolve(A + ".json"));
+        assertTrue(json.contains("\"system\":true"));
+        assertEquals(1, json.split("\"system\"", -1).length - 1, "ordinary lines are written as before");
+        assertTrue(json.contains("\"mine\":false") && json.contains("\"status\":\"RECEIVED\""));
+
+        Files.writeString(account().resolve("threads").resolve(A + ".json"), json.replace("\"system\":true",
+                "\"system\":\"yes\""));
+        MessageStore odd = store();
+        assertEquals(1, odd.thread(A).size());
+        assertEquals(1, odd.skippedOnLoad(A));
     }
 }

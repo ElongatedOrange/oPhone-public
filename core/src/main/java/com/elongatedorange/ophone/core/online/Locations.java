@@ -11,13 +11,16 @@ import com.elongatedorange.ophone.protocol.Cards;
 import com.elongatedorange.ophone.protocol.Limits;
 import com.elongatedorange.ophone.protocol.ProtocolException;
 import com.elongatedorange.ophone.protocol.S2C;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
@@ -37,9 +40,14 @@ public final class Locations {
     static final int LOST_AFTER_TICKS = 200;
     static final long ONE_OFF_FOR_MILLIS = 24 * 60 * 60_000L;
     static final long LONGEST_MILLIS = 60 * 60_000L;
+    static final long CLOCKS_APART_MILLIS = 5 * 60_000L;
     static final String TITLE = "Location";
     static final String STOPPED = "Live location sharing stopped.";
     static final String COULD_NOT_START = "Couldn't start sharing.";
+
+    static String stoppedUnsealed(String name) {
+        return "Stopped sharing with " + name + ": their oPhone has no end-to-end encryption.";
+    }
 
     private record Place(int x, int y, int z, String dimension, String serverHash, String label) {
         boolean farFrom(Place o) {
@@ -64,10 +72,15 @@ public final class Locations {
     private final LongSupplier nowMillis;
     private final BooleanSupplier allowed;
     private final Supplier<MessageStore> usableStore;
+    private final SecureKeys keys;
+    private final SealedMessages sealed;
 
     private final Map<UUID, Shared> outgoing = new LinkedHashMap<>();
     private final Map<UUID, Shared> incomingLive = new LinkedHashMap<>();
     private final Map<UUID, Integer> starting = new HashMap<>();
+    private final Map<UUID, String> sealedShares = new HashMap<>();
+    private final Set<UUID> unreadable = new HashSet<>();
+    private final LiveShares shares = new LiveShares();
     private int epoch;
     private Place lastSent;
     private String sharedWorld;
@@ -82,7 +95,9 @@ public final class Locations {
 
     Locations(OnlineClient client, Contacts contacts, Messenger messenger, Supplier<Optional<WorldPos>> position,
               NotificationCenter notifications, LongSupplier nowMillis, BooleanSupplier allowed,
-              Supplier<MessageStore> usableStore) {
+              Supplier<MessageStore> usableStore, SecureKeys keys, SealedMessages sealed) {
+        this.keys = keys;
+        this.sealed = sealed;
         this.client = client;
         this.contacts = contacts;
         this.messenger = messenger;
@@ -107,7 +122,7 @@ public final class Locations {
             return false;
         }
         Place here = sendable(to);
-        if (here == null) {
+        if (here == null || (!sealedShares.isEmpty() && !keys.stateOf(to).sealable())) {
             return false;
         }
         String world = position.get().map(Locations::worldOf).orElse(null);
@@ -125,17 +140,19 @@ public final class Locations {
         }
         int startedIn = epoch;
         starting.merge(to, 1, Integer::sum);
-        boolean sent = messenger.trySendCard(to,
+        String[] share = new String[1];
+        share[0] = messenger.postCard(to,
                 new Card.LiveStart(minutes, here.x, here.y, here.z, here.dimension, here.serverHash, here.label),
-                accepted -> started(startedIn, to, minutes, here, world, accepted));
-        if (!sent) {
+                accepted -> started(startedIn, to, minutes, here, world, accepted, share[0]));
+        if (share[0] == null) {
             starting.computeIfPresent(to, (k, n) -> n > 1 ? n - 1 : null);
         }
-        return sent;
+        return share[0] != null;
     }
 
     public void stopLive(UUID to) {
         if (to != null && outgoing.remove(to) != null) {
+            sealedShares.remove(to);
             sendStop(to);
             sharesChanged();
         }
@@ -144,6 +161,7 @@ public final class Locations {
     public void stopAll() {
         List<UUID> peers = new ArrayList<>(outgoing.keySet());
         outgoing.clear();
+        sealedShares.clear();
         peers.forEach(this::sendStop);
         sharesChanged();
     }
@@ -172,6 +190,10 @@ public final class Locations {
         return out;
     }
 
+    public boolean unavailable(UUID peer) {
+        return unreadable.contains(peer) && incomingLive.containsKey(peer);
+    }
+
     public boolean sharingLive() {
         return !outgoing.isEmpty() && allowed.getAsBoolean();
     }
@@ -185,11 +207,16 @@ public final class Locations {
         for (UUID to : new ArrayList<>(outgoing.keySet())) {
             if (!contacts.isFriend(to)) {
                 outgoing.remove(to);
-            } else if (outgoing.get(to).endsAt() <= now) {
+                sealedShares.remove(to);
+            } else if (outgoing.get(to).endsAt() <= now
+                    || (!sealedShares.containsKey(to) && keys.stateOf(to).keyed())) {
                 stopLive(to);
             }
         }
+        stopReadableBesideSealed(now);
         incomingLive.values().removeIf(s -> s.endsAt() <= now || !contacts.isFriend(s.peer()));
+        unreadable.retainAll(incomingLive.keySet());
+        shares.endBy(now);
         sharesChanged();
         Optional<WorldPos> pos = position.get();
         boolean inWorld = pos != null && pos.isPresent();
@@ -215,16 +242,59 @@ public final class Locations {
         if (here == null || (lastSent != null && !here.farFrom(lastSent))) {
             return;
         }
-        if (client.send(new C2S.LiveUpdate(here.x, here.y, here.z, here.dimension, here.serverHash, here.label))) {
+        if (sendUpdates(here, now)) {
             lastSent = here;
             outgoing.replaceAll((to, s) -> here.shared(to, true, now, s.endsAt()));
         }
+    }
+
+    private void stopReadableBesideSealed(long now) {
+        if (sealedShares.isEmpty()) {
+            return;
+        }
+        for (UUID to : new ArrayList<>(outgoing.keySet())) {
+            if (!sealedShares.containsKey(to)) {
+                stopLive(to);
+                notifications.post(new Notification(Messenger.APP_ID, TITLE,
+                        stoppedUnsealed(contacts.nameOf(to).orElse(Messenger.UNKNOWN)), now));
+            }
+        }
+    }
+
+    private boolean sendUpdates(Place here, long now) {
+        boolean readable = false;
+        boolean sent = false;
+        boolean wanted = false;
+        for (UUID to : outgoing.keySet()) {
+            String share = sealedShares.get(to);
+            if (share == null) {
+                readable = true;
+                continue;
+            }
+            String position = new LivePosition(here.x, here.y, here.z, here.dimension, here.serverHash, here.label,
+                    now, share).encode();
+            Optional<String> made = keys.stateOf(to).sealable() ? sealed.sealNote(to, position) : Optional.empty();
+            if (made.isPresent()) {
+                wanted = true;
+                sent |= client.send(C2S.LiveUpdate.sealed(to, made.get()));
+            }
+        }
+        if (readable && sealedShares.isEmpty()) {
+            wanted = true;
+            sent |= client.send(new C2S.LiveUpdate(here.x, here.y, here.z, here.dimension, here.serverHash,
+                    here.label));
+        }
+        return sent || !wanted;
     }
 
     void connectionChanged(OnlineStatus status) {
         if (status != OnlineStatus.ONLINE) {
             endAll(true);
         }
+    }
+
+    void bind(Path accountDir) {
+        shares.bind(accountDir);
     }
 
     void reset() {
@@ -235,6 +305,8 @@ public final class Locations {
 
     void cut(UUID peer) {
         stopLive(peer);
+        unreadable.remove(peer);
+        shares.end(peer);
         incomingLive.remove(peer);
     }
 
@@ -244,17 +316,24 @@ public final class Locations {
             case S2C.LiveEnded e when e.peer() != null -> {
                 if (e.outgoing()) {
                     outgoing.remove(e.peer());
+                    sealedShares.remove(e.peer());
                     sharesChanged();
                 } else {
                     incomingLive.remove(e.peer());
+                    unreadable.remove(e.peer());
+                    shares.end(e.peer());
                 }
             }
             default -> { }
         }
     }
 
-    void cardReceived(UUID from, long at, Card card) {
+    void cardReceived(UUID from, long at, Card card, String sealId) {
         if (!(card instanceof Card.LiveStart start) || !allowed.getAsBoolean() || !contacts.isFriend(from)) {
+            return;
+        }
+        if (sealId != null) {
+            sealedStart(from, at, start, sealId);
             return;
         }
         long endsAt = nowMillis.getAsLong() + start.minutes() * 60_000L;
@@ -267,10 +346,53 @@ public final class Locations {
         Place place = checked(start.x(), start.y(), start.z(), start.dimension(), start.serverHash(), start.label());
         if (place != null) {
             incomingLive.put(from, place.shared(from, true, at, endsAt));
+            unreadable.remove(from);
         }
     }
 
-    private void started(int startedIn, UUID to, int minutes, Place from, String world, boolean accepted) {
+    private void sealedStart(UUID from, long at, Card.LiveStart start, String sealId) {
+        long endsAt = at + start.minutes() * 60_000L;
+        LiveShares.Share running = shares.of(from).orElse(null);
+        if (endsAt <= nowMillis.getAsLong() || (running != null && running.startedAt() > at)) {
+            return;
+        }
+        Place place = checked(start.x(), start.y(), start.z(), start.dimension(), start.serverHash(), start.label());
+        if (place != null) {
+            shares.start(from, sealId, at, endsAt);
+            incomingLive.put(from, place.shared(from, true, at, endsAt));
+            unreadable.remove(from);
+        }
+    }
+
+    private void sealedPosition(UUID from, String note) {
+        LivePosition opened = sealed.openNote(from, note).flatMap(LivePosition::decode).orElse(null);
+        if (opened == null) {
+            unreadable.add(from);
+            return;
+        }
+        long now = nowMillis.getAsLong();
+        LiveShares.Share share = shares.of(from).orElse(null);
+        if (share == null || !share.id().equals(opened.share()) || share.endsAt() <= now
+                || opened.stamp() <= share.lastStamp()) {
+            return;
+        }
+        if (Math.abs(opened.stamp() - now) > CLOCKS_APART_MILLIS) {
+            unreadable.add(from);
+            return;
+        }
+        Place place = checked(opened.x(), opened.y(), opened.z(), opened.dimension(), opened.serverHash(),
+                opened.label());
+        if (place == null) {
+            unreadable.add(from);
+            return;
+        }
+        shares.used(from, opened.stamp());
+        incomingLive.put(from, place.shared(from, true, opened.stamp(), share.endsAt()));
+        unreadable.remove(from);
+    }
+
+    private void started(int startedIn, UUID to, int minutes, Place from, String world, boolean accepted,
+                         String share) {
         if (startedIn != epoch) {
             if (accepted) {
                 sendStop(to);
@@ -292,9 +414,15 @@ public final class Locations {
             }
             outgoing.remove(to);
             outgoing.put(to, from.shared(to, true, now, now + minutes * 60_000L));
+            if (keys.stateOf(to).sealable() && share != null) {
+                sealedShares.put(to, share);
+            } else {
+                sealedShares.remove(to);
+            }
             return;
         }
         outgoing.remove(to);
+        sealedShares.remove(to);
         sendStop(to);
         sharesChanged();
         notifyCouldNotStart();
@@ -350,6 +478,7 @@ public final class Locations {
         }
         starting.clear();
         incomingLive.clear();
+        unreadable.clear();
         sharesChanged();
     }
 
@@ -398,6 +527,14 @@ public final class Locations {
         if (l.from() == null || !allowed.getAsBoolean() || !contacts.isFriend(l.from())) {
             return;
         }
+        if (l.sealed() != null) {
+            sealedPosition(l.from(), l.sealed());
+            return;
+        }
+        if (sealed.mustBeSealed(l.from())) {
+            unreadable.add(l.from());
+            return;
+        }
         Place place = checked(l.x(), l.y(), l.z(), l.dimension(), l.serverHash(), l.label());
         if (place == null) {
             return;
@@ -409,6 +546,7 @@ public final class Locations {
         }
         long endsAt = known != null ? known.endsAt() : now + LONGEST_MILLIS;
         incomingLive.put(l.from(), place.shared(l.from(), true, l.at(), endsAt));
+        unreadable.remove(l.from());
     }
 
     private List<Shared> oneOffs(MessageStore store) {

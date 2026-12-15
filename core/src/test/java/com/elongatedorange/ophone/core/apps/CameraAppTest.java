@@ -36,6 +36,7 @@ class CameraAppTest {
     @BeforeEach
     void setUp() {
         ctx = new FakePhoneContext(dir);
+        ctx.updateSettings(s -> s.withVoiceNoticeSeen(true));
         app = new CameraApp(Clock.fixed(NOW, ZoneOffset.UTC));
         app.onOpen(ctx);
     }
@@ -393,5 +394,161 @@ class CameraAppTest {
         assertTrue(app.onTap(CameraApp.ZOOM_X - CameraApp.ZOOM_STEP, CameraApp.ZOOM_Y));
         assertEquals(0.5f, ctx.zoom.zoom(ImageRef.Feed.REAR));
         assertTrue(draw().stream().anyMatch(c -> c.startsWith("text(0.5x, ")));
+    }
+
+    @Test void recordingStartsTheMicrophoneAndStoppingStopsIt() {
+        ctx.updateSettings(s -> s.withMicrophone("USB Audio"));
+        record(3);
+        assertEquals(1, ctx.voice.starts);
+        assertEquals("USB Audio", ctx.voice.device);
+        shutter();
+        assertEquals(1, ctx.voice.stops);
+    }
+
+    @Test void voiceFromTheMicrophoneEndsUpInTheClip() throws IOException {
+        record(8);
+        short[] said = new short[480];
+        java.util.Arrays.fill(said, (short) 3000);
+        ctx.voice.mixer.accept(said, 480);
+        shutter();
+        Clip clip = ctx.clips().list().get(0);
+        try (ClipFile.Reader reader = ClipFile.Reader.open(ctx.clips().path(clip.id()).orElseThrow())) {
+            short[] sound = reader.sound();
+            int end = 7 * ClipFile.SOUND_RATE / 20;
+            assertEquals(3000, sound[end - 1]);
+            assertEquals(3000, sound[end - 480]);
+            assertEquals(0, sound[end - 481]);
+        }
+    }
+
+    @Test void withVoiceOffTheMicrophoneIsNeverOpened() {
+        ctx.updateSettings(s -> s.withRecordVoice(false));
+        record(3);
+        assertEquals(0, ctx.voice.starts);
+    }
+
+    @Test void aMissingMicrophoneDoesNotStopTheRecording() {
+        ctx.voice.available = false;
+        record(3);
+        shutter();
+        assertEquals(1, ctx.clips().list().size());
+        assertTrue(ctx.notifications().all().isEmpty());
+    }
+
+    @Test void closingTheAppStopsTheMicrophone() {
+        record(3);
+        app.onClose();
+        assertEquals(1, ctx.voice.stops);
+    }
+
+    @Test void aStalledRecordingStopsTheMicrophone() {
+        record(3);
+        ctx.nanos += ClipRecorder.STALLED_NANOS + 1;
+        app.tick();
+        assertEquals(1, ctx.voice.stops);
+    }
+
+    @Test void theMicrophoneButtonTogglesVoiceInVideoModeOnly() {
+        app.onTap(CameraApp.MIC_X, CameraApp.TOP_Y);
+        assertTrue(ctx.settings().recordVoice());
+        assertTrue(app.onTap(CameraApp.VIDEO_X, CameraApp.MODE_Y));
+        assertTrue(app.onTap(CameraApp.MIC_X, CameraApp.TOP_Y));
+        assertFalse(ctx.settings().recordVoice());
+        assertTrue(app.onTap(CameraApp.MIC_X, CameraApp.TOP_Y));
+        assertTrue(ctx.settings().recordVoice());
+    }
+
+    @Test void theMicrophoneButtonDoesNothingWhileRecording() {
+        record(1);
+        app.onTap(CameraApp.MIC_X, CameraApp.TOP_Y);
+        assertTrue(ctx.settings().recordVoice());
+    }
+
+    private void reachTheVoiceNotice() {
+        ctx.updateSettings(s -> s.withVoiceNoticeSeen(false));
+        assertTrue(app.onTap(CameraApp.VIDEO_X, CameraApp.MODE_Y));
+        shutter();
+    }
+
+    @Test void theFirstRecordingShowsTheVoiceNoticeInstead() {
+        reachTheVoiceNotice();
+        assertFalse(app.recording());
+        assertTrue(app.voiceNoticeShowing());
+        assertTrue(draw().stream().anyMatch(s -> s.startsWith("text(Videos now record your voice, ")));
+        assertTrue(draw().stream().anyMatch(s -> s.startsWith("text(Record with voice, ")));
+        assertTrue(draw().stream().anyMatch(s -> s.startsWith("text(Record without voice, ")));
+    }
+
+    @Test void choosingWithVoiceRecordsWithIt() {
+        reachTheVoiceNotice();
+        assertTrue(app.onTap(CameraApp.NOTICE_WITH_X, CameraApp.NOTICE_WITH_Y));
+        assertFalse(app.voiceNoticeShowing());
+        assertTrue(app.recording());
+        assertTrue(ctx.settings().voiceNoticeSeen());
+        assertTrue(ctx.settings().recordVoice());
+        assertEquals(1, ctx.voice.starts);
+    }
+
+    @Test void choosingWithoutVoiceRecordsWithoutIt() {
+        reachTheVoiceNotice();
+        assertTrue(app.onTap(CameraApp.NOTICE_WITHOUT_X, CameraApp.NOTICE_WITHOUT_Y));
+        assertTrue(app.recording());
+        assertTrue(ctx.settings().voiceNoticeSeen());
+        assertFalse(ctx.settings().recordVoice());
+        assertEquals(0, ctx.voice.starts);
+    }
+
+    @Test void tapsElsewhereAreSwallowedWhileTheNoticeShows() {
+        reachTheVoiceNotice();
+        assertTrue(app.onTap(CameraApp.PHOTO_X, CameraApp.MODE_Y));
+        assertEquals(CameraApp.Mode.VIDEO, app.mode());
+        assertTrue(app.onTap(CameraApp.SHUTTER_X, CameraApp.SHUTTER_Y));
+        assertFalse(app.recording());
+        assertTrue(app.voiceNoticeShowing());
+    }
+
+    @Test void backDismissesTheNoticeWithoutRecordingOrDeciding() {
+        reachTheVoiceNotice();
+        assertTrue(app.onBack());
+        assertFalse(app.voiceNoticeShowing());
+        assertFalse(app.recording());
+        assertFalse(ctx.settings().voiceNoticeSeen());
+    }
+
+    @Test void closingTheAppDismissesTheNotice() {
+        reachTheVoiceNotice();
+        app.onClose();
+        assertFalse(app.voiceNoticeShowing());
+    }
+
+    @Test void theNoticeDoesNotShowForPhotos() {
+        ctx.updateSettings(s -> s.withVoiceNoticeSeen(false));
+        shutter();
+        assertFalse(app.voiceNoticeShowing());
+    }
+
+    @Test void loweringThePhoneClosesTheMicrophoneAndRaisingItOpensItAgain() {
+        record(3);
+        app.onPause();
+        assertEquals(1, ctx.voice.stops);
+        assertEquals(null, ctx.voice.mixer);
+        assertTrue(app.recording());
+        app.onResume();
+        assertEquals(2, ctx.voice.starts);
+        assertTrue(ctx.voice.mixer != null);
+    }
+
+    @Test void raisingThePhoneDoesNotOpenTheMicrophoneWhenVoiceIsOff() {
+        ctx.updateSettings(s -> s.withRecordVoice(false));
+        record(3);
+        app.onPause();
+        app.onResume();
+        assertEquals(0, ctx.voice.starts);
+    }
+
+    @Test void raisingThePhoneWithNothingRecordingLeavesTheMicrophoneAlone() {
+        app.onPause();
+        app.onResume();
+        assertEquals(0, ctx.voice.starts);
     }
 }

@@ -8,6 +8,7 @@ import com.elongatedorange.ophone.core.maps.WorldPos;
 import com.elongatedorange.ophone.core.music.MusicOutput;
 import com.elongatedorange.ophone.core.music.MusicPlayer;
 import com.elongatedorange.ophone.core.music.Track;
+import com.elongatedorange.ophone.core.online.OgMedia;
 import com.elongatedorange.ophone.core.online.Online;
 import com.elongatedorange.ophone.core.online.OnlineClient;
 import com.elongatedorange.ophone.core.online.OnlineGate;
@@ -15,11 +16,14 @@ import com.elongatedorange.ophone.core.online.SessionProver;
 import com.elongatedorange.ophone.core.online.Transport;
 import com.elongatedorange.ophone.core.os.NotificationCenter;
 import com.elongatedorange.ophone.core.os.PhoneContext;
+import com.elongatedorange.ophone.core.phone.ReelPlayer;
 import com.elongatedorange.ophone.core.ui.ImageRef;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -60,7 +64,91 @@ public class FakePhoneContext implements PhoneContext {
     private final MapsStore maps;
     private final Path dir;
 
+    public static final class FakeReelPlayer implements ReelPlayer {
+        public Path playedPath;
+        public float soundVolume;
+        public String musicTrack;
+        public int musicStartMillis;
+        public float musicVolume;
+        public int plays;
+        public boolean paused;
+        public boolean muted;
+        public int stopped;
+        public long position;
+        public int fromMillis;
+        public int toMillis;
+        public final List<Track> tracks = new ArrayList<>();
+
+        @Override
+        public void play(Path reel, int fromMillis, int toMillis, float soundVolume, String musicTrack,
+                         int musicStartMillis, float musicVolume) {
+            this.fromMillis = fromMillis;
+            this.toMillis = toMillis;
+            play(reel, soundVolume, musicTrack, musicStartMillis, musicVolume);
+        }
+
+        @Override
+        public void play(Path reel, float soundVolume, String musicTrack, int musicStartMillis, float musicVolume) {
+            plays++;
+            playedPath = reel;
+            this.soundVolume = soundVolume;
+            this.musicTrack = musicTrack;
+            this.musicStartMillis = musicStartMillis;
+            this.musicVolume = musicVolume;
+            paused = false;
+        }
+
+        @Override public void pause(boolean paused) { this.paused = paused; }
+
+        @Override public void mute(boolean muted) { this.muted = muted; }
+
+        @Override public void stop() { stopped++; }
+
+        @Override public long positionMillis() { return position; }
+
+        @Override public List<Track> musicTracks() { return List.copyOf(tracks); }
+    }
+
+    public static final class FakeOgHttp implements OgMedia.Http {
+        public final List<String> requested = new ArrayList<>();
+        public final List<String> uploaded = new ArrayList<>();
+        public final Map<String, byte[]> served = new LinkedHashMap<>();
+        public int uploadStatus = 200;
+        private final Map<String, Consumer<OgMedia.Answer>> waiting = new LinkedHashMap<>();
+
+        @Override
+        public void get(String path, String token, Consumer<OgMedia.Answer> done) {
+            requested.add(path);
+            if (served.containsKey(path)) {
+                done.accept(OgMedia.Answer.of(served.get(path)));
+            } else {
+                waiting.put(path, done);
+            }
+        }
+
+        @Override
+        public void put(String path, String token, byte[] body, Consumer<Integer> status) {
+            uploaded.add(path);
+            status.accept(uploadStatus);
+        }
+
+        public void answer(String path, byte[] bytes) {
+            Consumer<OgMedia.Answer> done = waiting.remove(path);
+            if (done != null) done.accept(OgMedia.Answer.of(bytes));
+        }
+    }
+
+    public final FakeReelPlayer reelPlayer = new FakeReelPlayer();
+    public static final java.util.UUID OG_ACCOUNT = java.util.UUID.fromString("00000000-0000-0000-0000-00000000000a");
+
+    public final FakeOgHttp ogHttp = new FakeOgHttp();
+    public Optional<String> ogToken = Optional.of("token");
+    public long ogNow = 1_000_000L;
+    public final OgMedia ogMedia;
+
     public FakePhoneContext(Path dir) {
+        this.ogMedia = new OgMedia(ogHttp, () -> ogToken, dir, () -> ogNow);
+        this.ogMedia.bind(OG_ACCOUNT);
         this.photos = new PhotoIndex(dir.resolve("photos"));
         this.clips = new com.elongatedorange.ophone.core.data.ClipIndex(dir.resolve("clips"));
         this.scores = new ScoreStore(dir);
@@ -92,7 +180,38 @@ public class FakePhoneContext implements PhoneContext {
 
     @Override public void stopFrames() { frameSink = null; }
 
+    public static final class FakeVoice implements com.elongatedorange.ophone.core.phone.VoiceSource {
+        public boolean available = true;
+        public int starts;
+        public int stops;
+        public String device;
+        public com.elongatedorange.ophone.core.phone.VoiceMixer mixer;
+
+        @Override
+        public boolean start(String preferredDevice, com.elongatedorange.ophone.core.phone.VoiceMixer to) {
+            starts++;
+            device = preferredDevice;
+            if (!available) return false;
+            mixer = to;
+            return true;
+        }
+
+        @Override
+        public void stop() {
+            stops++;
+            mixer = null;
+        }
+    }
+
+    public final FakeVoice voice = new FakeVoice();
+
+    @Override public com.elongatedorange.ophone.core.phone.VoiceSource voice() { return voice; }
+
     @Override public long nanoTime() { return nanos; }
+
+    @Override public ReelPlayer reelPlayer() { return reelPlayer; }
+
+    @Override public Optional<OgMedia> ogMedia() { return Optional.of(ogMedia); }
 
     @Override public ScoreStore scores() { return scores; }
 

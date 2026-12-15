@@ -378,6 +378,8 @@ public final class SettingsApp implements App {
                 () -> ctx.settings().lowerOnDamage(), on -> change(s -> s.withLowerOnDamage(on))));
         rows.add(toggleRow("phoneInMainHand", "Hold phone in main hand",
                 () -> ctx.settings().phoneInMainHand(), on -> change(s -> s.withPhoneInMainHand(on))));
+        rows.add(toggleRow("recordVoice", "Record my voice in videos",
+                () -> ctx.settings().recordVoice(), on -> change(s -> s.withRecordVoice(on))));
         building = Page.CALLS;
         buildCallRows();
         building = Page.GAMES;

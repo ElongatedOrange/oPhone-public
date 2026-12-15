@@ -6,6 +6,7 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.elongatedorange.ophone.core.online.OgMedia;
 import com.elongatedorange.ophone.core.ui.Align;
 import com.elongatedorange.ophone.core.ui.Canvas;
 import com.elongatedorange.ophone.core.ui.CoverCrop;
@@ -168,17 +169,45 @@ public final class McCanvas implements Canvas {
                 texture(playing != null ? playing : OPhoneClient.photoTextures().view(clip.id(), w * S(), h * S()),
                         false, x, y, w, h, cornerRadius);
             }
+            case ImageRef.FilteredPhoto p -> texture(OPhoneClient.photoTextures().viewFiltered(p.id(), p.filter(),
+                    w * S(), h * S()), false, x, y, w, h, cornerRadius);
+            case ImageRef.FilteredClip clip -> {
+                GpuTextureView playing = OPhoneClient.draftTextures().view(clip.id(), clip.frame(), clip.filter());
+                texture(playing != null ? playing : OPhoneClient.photoTextures().viewFiltered(clip.id(),
+                        clip.filter(), w * S(), h * S()), false, x, y, w, h, cornerRadius);
+            }
             case ImageRef.Received r -> {
                 PhotoTextures photos = OPhoneClient.photoTextures();
                 GpuTextureView view = photos.viewMessagePhoto(r.peer(), r.file());
                 if (view == null && photos.messagePhotoFailed(r.peer(), r.file())) {
-                    fillRoundRect(x, y, w, h, cornerRadius, PLACEHOLDER);
-                    if (h >= UNAVAILABLE_SIZE) {
-                        text(UNAVAILABLE, x + w / 2, y + (h - UNAVAILABLE_SIZE) / 2, UNAVAILABLE_SIZE,
-                                FontWeight.REGULAR, UNAVAILABLE_ARGB, Align.CENTER);
-                    }
+                    unavailable(x, y, w, h, cornerRadius);
                 } else {
                     texture(view, false, x, y, w, h, cornerRadius);
+                }
+            }
+            case ImageRef.OgThumb t -> ogThumb(t.postId(), x, y, w, h, cornerRadius);
+            case ImageRef.OgPhoto p -> {
+                OgMedia.State state = OPhoneClient.ogMedia().photo(p.postId());
+                PhotoTextures photos = OPhoneClient.photoTextures();
+                if (state != OgMedia.State.READY) {
+                    photos.retryOgPhoto(p.postId());
+                    waiting(state, x, y, w, h, cornerRadius);
+                } else {
+                    GpuTextureView view = photos.viewOgPhoto(p.postId());
+                    if (view == null && photos.ogPhotoFailed(p.postId())) {
+                        ogUnavailable(x, y, w, h, cornerRadius);
+                    } else {
+                        texture(view, false, x, y, w, h, cornerRadius);
+                    }
+                }
+            }
+            case ImageRef.OgReel reel -> {
+                GpuTextureView playing = OPhoneClient.ogMedia().reel(reel.postId()) == OgMedia.State.READY
+                        ? OPhoneClient.reelTextures().view(reel.postId(), reel.frame()) : null;
+                if (playing != null) {
+                    texture(playing, false, x, y, w, h, cornerRadius);
+                } else {
+                    ogThumb(reel.postId(), x, y, w, h, cornerRadius);
                 }
             }
             case ImageRef.CallVideo v -> {
@@ -219,6 +248,46 @@ public final class McCanvas implements Canvas {
                             true, false, map.crop()));
                 }
             }
+        }
+    }
+
+    private void ogThumb(String postId, float x, float y, float w, float h, float cornerRadius) {
+        OgMedia.State state = OPhoneClient.ogMedia().thumb(postId);
+        PhotoTextures photos = OPhoneClient.photoTextures();
+        if (state != OgMedia.State.READY) {
+            photos.retryOgThumb(postId);
+            waiting(state, x, y, w, h, cornerRadius);
+            return;
+        }
+        GpuTextureView view = photos.viewOgThumb(postId);
+        if (view == null && photos.ogThumbFailed(postId)) {
+            ogUnavailable(x, y, w, h, cornerRadius);
+        } else {
+            texture(view, false, x, y, w, h, cornerRadius);
+        }
+    }
+
+    private void waiting(OgMedia.State state, float x, float y, float w, float h, float cornerRadius) {
+        if (state == OgMedia.State.FAILED) {
+            ogUnavailable(x, y, w, h, cornerRadius);
+        } else {
+            fillRoundRect(x, y, w, h, cornerRadius, PLACEHOLDER);
+        }
+    }
+
+    private void ogUnavailable(float x, float y, float w, float h, float cornerRadius) {
+        if (w >= textWidth(UNAVAILABLE, UNAVAILABLE_SIZE, FontWeight.REGULAR)) {
+            unavailable(x, y, w, h, cornerRadius);
+        } else {
+            fillRoundRect(x, y, w, h, cornerRadius, PLACEHOLDER);
+        }
+    }
+
+    private void unavailable(float x, float y, float w, float h, float cornerRadius) {
+        fillRoundRect(x, y, w, h, cornerRadius, PLACEHOLDER);
+        if (h >= UNAVAILABLE_SIZE) {
+            text(UNAVAILABLE, x + w / 2, y + (h - UNAVAILABLE_SIZE) / 2, UNAVAILABLE_SIZE,
+                    FontWeight.REGULAR, UNAVAILABLE_ARGB, Align.CENTER);
         }
     }
 

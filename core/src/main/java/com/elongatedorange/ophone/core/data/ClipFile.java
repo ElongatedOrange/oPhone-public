@@ -240,6 +240,11 @@ public final class ClipFile {
             return microsPerFrame;
         }
 
+        public int frameBytes(int i) throws IOException {
+            if (i < 0 || i >= sizes.length) throw new IOException("no frame " + i);
+            return sizes[i];
+        }
+
         public synchronized byte[] frame(int i) throws IOException {
             if (i < 0 || i >= offsets.length) throw new IOException("no frame " + i);
             byte[] jpeg = new byte[sizes[i]];

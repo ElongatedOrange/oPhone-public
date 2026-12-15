@@ -10,6 +10,7 @@ import com.elongatedorange.ophone.core.maps.MapsStore;
 import com.elongatedorange.ophone.core.maps.WorldKeySecret;
 import com.elongatedorange.ophone.core.maps.WorldPos;
 import com.elongatedorange.ophone.core.music.MusicPlayer;
+import com.elongatedorange.ophone.core.online.OgMedia;
 import com.elongatedorange.ophone.core.online.Online;
 import com.elongatedorange.ophone.core.os.Notification;
 import com.elongatedorange.ophone.core.os.NotificationCenter;
@@ -18,6 +19,7 @@ import com.elongatedorange.ophone.core.ui.ImageRef;
 import com.elongatedorange.ophone.mod.camera.WorldCapture;
 import com.elongatedorange.ophone.mod.maps.WorldTracker;
 import com.elongatedorange.ophone.mod.music.McMusicOutput;
+import com.elongatedorange.ophone.mod.og.McReelPlayer;
 import com.elongatedorange.ophone.protocol.Game;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -44,6 +46,8 @@ public final class McPhoneContext implements PhoneContext {
     private com.elongatedorange.ophone.core.phone.FrameSink recordingFrames;
     private final com.elongatedorange.ophone.mod.camera.GameSoundTap soundTap =
             new com.elongatedorange.ophone.mod.camera.GameSoundTap();
+    private final com.elongatedorange.ophone.core.phone.MicCapture voice =
+            new com.elongatedorange.ophone.core.phone.MicCapture();
     private final ScoreStore scores;
     private final DashStore dashStore;
     private final MapsStore maps;
@@ -54,6 +58,8 @@ public final class McPhoneContext implements PhoneContext {
     private com.elongatedorange.ophone.mod.update.Updates updates;
     private final McMusicOutput musicOutput = new McMusicOutput();
     private MusicPlayer music;
+    private final McReelPlayer reelPlayer = new McReelPlayer();
+    private OgMedia ogMedia;
     private static final java.util.Set<String> UNKNOWN_SOUNDS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     McPhoneContext(Path dataDir, WorldCapture capture) {
@@ -95,6 +101,24 @@ public final class McPhoneContext implements PhoneContext {
     void setOnline(Online online) {
         this.online = online;
         this.music = new MusicPlayer(musicOutput, () -> online.calls().phase(), System.nanoTime());
+    }
+
+    void setOgMedia(OgMedia ogMedia) {
+        this.ogMedia = ogMedia;
+    }
+
+    void tickReels(Minecraft mc, boolean phoneAway) {
+        reelPlayer.tick(mc, phoneAway);
+    }
+
+    @Override
+    public McReelPlayer reelPlayer() {
+        return reelPlayer;
+    }
+
+    @Override
+    public Optional<OgMedia> ogMedia() {
+        return Optional.ofNullable(ogMedia);
     }
 
     void tickMusic(Minecraft mc) {
@@ -175,11 +199,17 @@ public final class McPhoneContext implements PhoneContext {
     }
 
     @Override
+    public com.elongatedorange.ophone.core.phone.VoiceSource voice() {
+        return voice;
+    }
+
+    @Override
     public void stopFrames() {
         WorldCapture.StreamSpec spec = recording;
         recording = null;
         recordingFrames = null;
         soundTap.stop();
+        voice.stop();
         if (spec != null && spec.equals(capture.streamSpec())) capture.stopStream();
     }
 
@@ -194,6 +224,7 @@ public final class McPhoneContext implements PhoneContext {
             recording = null;
             recordingFrames = null;
             soundTap.stop();
+            voice.stop();
         }
     }
 

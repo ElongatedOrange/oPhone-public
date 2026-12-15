@@ -24,6 +24,10 @@ public final class PhotoPrep {
     private PhotoPrep() {
     }
 
+    public static float[] qualities() {
+        return QUALITIES.clone();
+    }
+
     public static Optional<byte[]> toSendableJpeg(byte[] png) {
         if (png == null) {
             return Optional.empty();
@@ -66,7 +70,7 @@ public final class PhotoPrep {
         return out;
     }
 
-    private static byte[] encode(BufferedImage img, float quality) throws IOException {
+    public static byte[] encode(BufferedImage img, float quality) throws IOException {
         Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpeg");
         if (!writers.hasNext()) {
             throw new IOException("no JPEG writer");

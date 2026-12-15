@@ -182,7 +182,7 @@ class OnlineTest {
             h.tick(1);
         }
         h.transport.open();
-        assertEquals(new C2S.Hello(ProtocolVersion.CURRENT, "0.2.0", "Other", null), h.transport.lastSent());
+        assertEquals(new C2S.Hello(ProtocolVersion.CURRENT, OnlineHarness.VERSION, "Other", null), h.transport.lastSent());
         h.online.messenger().sendText(BOB, "before my Welcome");
         assertTrue(h.sent(C2S.Send.class).stream().noneMatch(x -> x.text().equals("before my Welcome")));
 
